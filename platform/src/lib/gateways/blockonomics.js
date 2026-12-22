@@ -25,13 +25,27 @@
  *   · the threshold is the deployment's setting (`BLOCKONOMICS_CONFIRMATIONS`). It is never read
  *     from the callback: letting a caller declare its own payment confirmed defeats the threshold.
  *
- * **What it refuses, and why.** This build's money columns are `NUMERIC(16,2)` and the JSON backend
- * rounds matching that, so a Bitcoin amount cannot be *stored*: 0.00042 BTC becomes `0`, and a
- * payment credited that way would be marked succeeded while the invoice received nothing. The
- * receiver therefore records the delivery and refuses it by name (`exceedsLedgerPrecision`), naming
- * the figure it would have stored. That refusal is not a policy choice — a minor-unit ledger column
- * is the change that would make crypto settlement real, and until then a verified Bitcoin callback
- * is evidence, not a credit.
+ * **How settlement works (2026-12-22).** A Bitcoin checkout is quoted in integer satoshis *before*
+ * any address is issued: the fiat amount is converted at the provider's price API, rounded UP to
+ * the next satoshi, and recorded on the pending payment as
+ * `metadata.crypto = { currency, expected_minor, rate_minor_per_btc, fiat_currency, quoted_at }`.
+ * The payment row itself stays fiat-denominated (`currency`/`amount` are the invoice's), because
+ * this build's money columns are `NUMERIC(16,2)` and the JSON backend rounds numeric writes to two
+ * decimals — a Bitcoin amount stored there becomes `0`. Integer satoshis in a JSON metadata field
+ * never pass through a money column, so nothing is rounded away: the receiver compares the
+ * callback's satoshis against the recorded quote (received >= quoted settles the invoice in full,
+ * in fiat, through the same `applySuccessfulPayment` every other gateway uses; received < quoted
+ * is refused by name as an underpayment — this platform settles in full or not at all). A BTC
+ * delivery for a payment with NO recorded quote still hits the precision refusal
+ * (`exceedsLedgerPrecision`), naming the figure it would have stored: there is no honest amount to
+ * compare it against, and crediting it would mark the invoice paid for nothing.
+ *
+ * **Issuing the address.** `createCheckoutQuote` fetches the price, then calls the provider's
+ * `new_address` with `match_callback=<callback secret>` and the deployment's `BLOCKONOMICS_API_KEY`
+ * as a Bearer token — the same calls the WHMCS plugin makes (`api/price`, `api/new_address`).
+ * Without the API key initiation is refused naming the missing variable; an address is never
+ * handed to a customer unless issuance succeeded, and the caller records the quote on the payment
+ * row as part of creating it, so a watched address always has a priced payment behind it.
  *
  * Also refused, by name rather than by conversion:
  *   · **USDT / BCH.** The plugin supported them; each is a different unit with its own scale (USDT
@@ -41,13 +55,14 @@
  *     currency). This platform's rule is full payment or staff involvement, so an underpayment stays
  *     on the manual gateway. The plugin's rule is recorded here because it is the reference, not
  *     because it is applied.
- *   · **Issuing the monitoring address.** Starting a checkout needs the provider's address-issuance
- *     call (an API key plus egress) and a recorded `BTC amount + rate + quoted-at`; initiation is
- *     refused with that reason rather than handing a customer an address nobody is watching.
+ *   · **A margin on the quote.** The plugin could widen the effective price by a configured margin;
+ *     this port quotes the provider price as-is (rounded up to the next satoshi) and records the
+ *     exact rate used, so the quote on the payment is the whole story.
  */
 'use strict';
 
 const crypto = require('node:crypto');
+const { minorUnitScale, toMinorUnits } = require('../money');
 
 const id = 'blockonomics';
 const label = 'Bitcoin (Blockonomics)';
@@ -103,6 +118,118 @@ async function verify(_rawBody, _headers, config, context = {}) {
 function confirmationsRequired(config) {
   const configured = Number(config?.BLOCKONOMICS_CONFIRMATIONS);
   return Number.isInteger(configured) && configured >= 0 ? configured : DEFAULT_CONFIRMATIONS;
+}
+
+/** The address-issuance credential — distinct from the callback secret (see core/config.js). */
+const apiKeyConfigKey = 'BLOCKONOMICS_API_KEY';
+
+const API_BASE = 'https://www.blockonomics.co/api';
+
+/** Bound on provider calls: a checkout initiation must fail named, not hang the request. */
+const PROVIDER_TIMEOUT_MS = 10_000;
+
+/**
+ * Whether this deployment can start a Bitcoin checkout: it must be able to *issue* a monitored
+ * address (API key) and *verify* the callbacks that address will produce (callback secret).
+ * Either one alone is half a gateway — an issued address nobody can verify, or a verifier with
+ * nothing to verify — so initiationStatus refuses naming whichever is missing.
+ */
+function isInitiationConfigured(config) {
+  return isConfigured(config) && Boolean(config?.[apiKeyConfigKey]);
+}
+
+/**
+ * The satoshis a fiat amount quotes to at a recorded rate, rounded UP.
+ *
+ * `fiatMinor` is integer minor units of the fiat currency (cents for USD); `rateMinorPerBtc` is
+ * integer fiat minor units per 1 BTC. Expected satoshis = ceil(fiatMinor * 10^8 / rateMinorPerBtc),
+ * computed in BigInt so no float ever enters the quote. Rounding up means the quoted amount is
+ * never worth less than the invoice — the customer sending exactly the quote always covers it.
+ */
+function quoteExpectedMinor(fiatMinor, rateMinorPerBtc, cryptoCurrency = CURRENCY) {
+  const fiat = BigInt(fiatMinor);
+  const rate = BigInt(rateMinorPerBtc);
+  if (rate <= 0n) throw new Error(`Cannot quote against a non-positive ${cryptoCurrency} rate`);
+  const scale = 10n ** BigInt(minorUnitScale(cryptoCurrency));
+  return Number((fiat * scale + rate - 1n) / rate);
+}
+
+async function providerFetch(fetchImpl, url, init) {
+  const impl = fetchImpl ?? globalThis.fetch;
+  if (typeof impl !== 'function') throw new Error('No fetch implementation available for Blockonomics API calls');
+  return impl(url, { redirect: 'error', signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS), ...init });
+}
+
+/**
+ * The provider's current fiat price of 1 BTC, as INTEGER minor units of that fiat currency
+ * (e.g. USD 67,234.56 → 6723456). The price API returns a float; converting through the currency's
+ * own scale — never a hard-coded ×100 — keeps a zero-decimal currency (JPY) honest.
+ */
+async function fetchRateMinorPerBtc(_config, fiatCurrency, { fetchImpl } = {}) {
+  const currency = String(fiatCurrency ?? 'USD').toUpperCase();
+  const res = await providerFetch(fetchImpl, `${API_BASE}/price?currency=${encodeURIComponent(currency)}`, {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+  });
+  if (!res.ok) throw new Error(`Blockonomics price API returned HTTP ${res.status} for ${currency}`);
+  const body = await res.json().catch(() => null);
+  const price = Number(body?.price);
+  if (!Number.isFinite(price) || price <= 0) {
+    throw new Error(`Blockonomics price API returned no usable ${currency} price for BTC`);
+  }
+  return Math.round(price * 10 ** minorUnitScale(currency));
+}
+
+/**
+ * Asks the provider to watch a fresh address for this deployment's callback secret. The same call
+ * the WHMCS plugin makes (`POST /api/new_address?match_callback=<secret>`, Bearer API key); the
+ * returned address is what the customer pays, and what later callbacks name.
+ */
+async function issueCheckoutAddress(config, { fetchImpl } = {}) {
+  const apiKey = config?.[apiKeyConfigKey];
+  const callbackSecret = config?.[configKey];
+  if (!apiKey) throw new Error(`${apiKeyConfigKey} is unset — cannot issue a Blockonomics address`);
+  if (!callbackSecret) throw new Error(`${configKey} is unset — cannot bind a Blockonomics address to a callback`);
+  const url = `${API_BASE}/new_address?match_callback=${encodeURIComponent(callbackSecret)}`;
+  const res = await providerFetch(fetchImpl, url, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' },
+  });
+  const body = await res.json().catch(() => null);
+  const address = typeof body?.address === 'string' ? body.address : null;
+  if (!res.ok || !address || !ADDRESS_RE.test(address)) {
+    const detail = body?.message ? `: ${String(body.message).slice(0, 120)}` : '';
+    throw new Error(`Blockonomics address issuance failed (HTTP ${res.status})${detail}`);
+  }
+  return address;
+}
+
+/**
+ * Prepares a Bitcoin checkout for one invoice amount: price the fiat sum, quote it in satoshis,
+ * and issue the monitored address. Price first, so a failed quote never burns an issued address.
+ * The caller records `crypto` on the payment row it creates and shows the customer `address` +
+ * `expectedMinor` — never an address without its quote behind it.
+ */
+async function createCheckoutQuote(config, { fiatCurrency, fiatAmount, fetchImpl } = {}) {
+  const currency = String(fiatCurrency ?? 'USD').toUpperCase();
+  const rateMinorPerBtc = await fetchRateMinorPerBtc(config, currency, { fetchImpl });
+  const expectedMinor = quoteExpectedMinor(toMinorUnits(fiatAmount, currency), rateMinorPerBtc, CURRENCY);
+  const address = await issueCheckoutAddress(config, { fetchImpl });
+  const quotedAt = new Date().toISOString();
+  return {
+    address,
+    expectedMinor,
+    rateMinorPerBtc,
+    fiatCurrency: currency,
+    quotedAt,
+    crypto: {
+      currency: CURRENCY,
+      expected_minor: expectedMinor,
+      rate_minor_per_btc: rateMinorPerBtc,
+      fiat_currency: currency,
+      quoted_at: quotedAt,
+    },
+  };
 }
 
 class MalformedCallback extends Error {}
@@ -186,11 +313,17 @@ module.exports = {
   id,
   label,
   configKey,
+  apiKeyConfigKey,
   queryCallback,
   isConfigured,
+  isInitiationConfigured,
   verify,
   parseEvent,
   confirmationsRequired,
+  fetchRateMinorPerBtc,
+  issueCheckoutAddress,
+  createCheckoutQuote,
+  quoteExpectedMinor,
   SUPPORTED_CRYPTO,
   CURRENCY,
   DEFAULT_CONFIRMATIONS,

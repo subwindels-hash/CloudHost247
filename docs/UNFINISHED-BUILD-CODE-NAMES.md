@@ -164,11 +164,14 @@ one.
   `secret` query parameter, shape gate, confirmation threshold from configuration,
   `addr:txid:confirmations` de-duplication, audit record), reached through a new GET webhook route
   that only a gateway declaring `queryCallback` may use. 7 tests in
-  `platform/tests/blockonomics-gateway.test.js`. Initiation stays refused by name (the
-  address-issuance API and a recorded BTC quote do not exist here) and so does settlement:
-  `NUMERIC(16,2)` money columns cannot hold a Bitcoin amount, so a confirmed delivery is recorded
-  and refused with that reason instead of being credited as `0`. USDT/BCH are refused by name. A
-  minor-unit ledger column is the follow-up that would make crypto settlement real.
+  `platform/tests/blockonomics-gateway.test.js`. **Settlement and initiation landed 2026-12-22**
+  without the minor-unit ledger column this paragraph once anticipated: a Bitcoin checkout is
+  quoted in integer satoshis (price API → BigInt ceil quote in `metadata.crypto` on a
+  fiat-denominated payment — no BTC decimal ever touches a `NUMERIC(16,2)` column), the monitored
+  address is issued via the plugin's `new_address` call behind `BLOCKONOMICS_API_KEY`, and the
+  strict receiver settles confirmed callbacks against the quote (underpayment refused by name;
+  a quote-less BTC payment still hits the precision refusal). USDT/BCH remain refused by name.
+  A live provider rehearsal (real API key + egress) is still outstanding.
 - **SPA dashboard (`platform/spa/`)** — **15 page modules of ~84 ported** (8 customer pages + 7 admin
   modules, the shell included): `DashboardPage` (overview), `CatalogPage` (with add-to-cart and a
   billing-cycle picker), `CartPage` (quantity, remove, checkout), `BillingPage`

@@ -122,6 +122,10 @@ const envSchema = v.object({
   // Blockonomics does not sign its callback: the URL it calls carries this secret as a query
   // parameter (the WHMCS plugin's CallbackSecret). It is compared in constant time.
   BLOCKONOMICS_CALLBACK_SECRET: v.string().min(16).optional(),
+  // Address-issuance credential (Bearer token on POST /api/new_address). Distinct from the callback
+  // secret above: the API key *spends* (asks the provider to watch a new address for a checkout),
+  // the callback secret only *verifies*. Bitcoin checkout needs both; callbacks need only the secret.
+  BLOCKONOMICS_API_KEY: v.string().min(8).optional(),
   // Confirmations required before a BTC payment settles. Operator setting, never the callback's.
   BLOCKONOMICS_CONFIRMATIONS: v.coerce.number().int().min(0).max(6).default(2),
   // When true, the sandbox gateway can be charged/completed without a live PSP. Refused in

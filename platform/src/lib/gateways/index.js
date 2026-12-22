@@ -46,9 +46,11 @@ function isInitiationGateway(gatewayId) {
  *
  * The real providers can *receive* and settle a webhook (implemented here, tested), but starting a
  * checkout with them needs live provider egress (creating a PaymentIntent / order / transaction
- * against the provider's API with that account's credentials). This build has no provider egress and
- * no PSP credentials, so initiation is refused with that exact reason rather than handed a fabricated
- * provider reference — the failure mode the Phase 5 audit explicitly forbade.
+ * against the provider's API with that account's credentials). This build has no PSP credentials for
+ * stripe/paypal/paystack, so their initiation is refused with that exact reason rather than handed a
+ * fabricated provider reference — the failure mode the Phase 5 audit explicitly forbade. Blockonomics
+ * is the exception since 2026-12-22: its initiation (price quote + address issuance) is implemented in
+ * the gateway module and available exactly when its API key is configured.
  */
 function initiationStatus(gatewayId, config) {
   if (gatewayId === 'manual') {
@@ -72,12 +74,17 @@ function initiationStatus(gatewayId, config) {
   }
 
   if (gateway.id === blockonomics.id) {
-    return {
-      available: false,
-      // Naming all three, because the first two are credentials and the third is the platform: even
-      // with an API key and a quote, `NUMERIC(16,2)` money columns cannot hold a Bitcoin amount.
-      reason: `${gateway.label} checkout needs three things this build does not have: the Blockonomics address-issuance call (an API key plus provider egress), a recorded BTC quote for the invoice (BTC amount + rate + quoted-at), and a ledger that can hold a Bitcoin amount (money columns are two-decimal). Incoming callbacks are verified and recorded; initiation is refused rather than handing a customer an address nobody is watching`,
-    };
+    // Settlement itself is real (2026-12-22): a Blockonomics payment is fiat-denominated like
+    // every other gateway's, with an integer-satoshi quote recorded on it at initiation — no
+    // Bitcoin decimal ever touches a NUMERIC(16,2) money column. What initiation still needs is
+    // the provider call that issues the monitored address.
+    if (!blockonomics.isInitiationConfigured(config)) {
+      return {
+        available: false,
+        reason: `${gateway.label} checkout needs the Blockonomics address-issuance API key (${blockonomics.apiKeyConfigKey} is unset) to issue a monitored address and create the recorded BTC quote (amount + rate + quoted-at) for the payment. Incoming callbacks are verified and recorded; initiation is refused rather than handing a customer an address nobody is watching`,
+      };
+    }
+    return { available: true, reason: null };
   }
 
   return {
