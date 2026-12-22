@@ -159,7 +159,7 @@ under `docs/independent-rebuild/` and covered by the release gate
 | CloudHost247 Currency | addon | `modules/addons/cloudhost247_currency/` |
 | CloudHost247 OVH | addon / server | `modules/addons/cloudhost247_ovh/`, `modules/servers/cloudhost247_ovh/` |
 | CloudHost247 Theme | addon | `modules/addons/cloudhost247_theme/` |
-| RDP provisioning | server | `modules/servers/RDP/` (**blocked**: current active entry point is the vendor implementation; restore/verify the secure rebuild before packaging or activation — see `docs/independent-rebuild/RDP-SECURE-REBUILD-WORK-ITEM.md`) |
+| RDP provisioning | server | `modules/servers/RDP/` (**staging-blocked**: secure rebuild restored 2026-12-22 and source-complete; provider API authorization, licence position and live staging verification outstanding — see `docs/independent-rebuild/RDP-SECURE-REBUILD-WORK-ITEM.md`) |
 
 ### API & Integrations centre
 
