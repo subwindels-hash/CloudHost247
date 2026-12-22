@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { LEGAL_INDEX, MARKETING_ROUTES } from '../../src/navigation/registry.generated';
@@ -28,6 +28,17 @@ const SERVER_RESOURCES = new Set([
 ]);
 /** File-download anchors answered by the API (digital-product delivery), not SPA routes. */
 const SERVER_PREFIXES = ['/api/v1/public/downloads/'];
+
+/**
+ * Static files under `frontend/public/` are copied to the served root at build time, so a
+ * target that resolves to one (a license text, a notices file) is a live link, not a dead
+ * route. Checked against the real tree: a mistyped static path still fails this audit.
+ */
+const PUBLIC_DIR = path.resolve(__dirname, '../../public');
+function isStaticPublicFile(target: string): boolean {
+  const clean = target.split('?')[0]!.split('#')[0]!;
+  return existsSync(path.join(PUBLIC_DIR, clean));
+}
 
 function sourceFiles(dir: string): string[] {
   return readdirSync(dir).flatMap((entry) => {
@@ -99,6 +110,7 @@ describe('link integrity: every internal target resolves to a declared route', (
       ({ target }) =>
         !SERVER_RESOURCES.has(target) &&
         !SERVER_PREFIXES.some((prefix) => target.startsWith(prefix)) &&
+        !isStaticPublicFile(target) &&
         !matchesRoute(target, patterns),
     );
     expect(unresolved, JSON.stringify(unresolved.slice(0, 20), null, 1)).toEqual([]);

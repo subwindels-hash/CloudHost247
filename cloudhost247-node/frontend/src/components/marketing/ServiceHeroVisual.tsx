@@ -31,10 +31,10 @@ export default function ServiceHeroVisual({ scene, title, route, imageDescriptio
   if (!asset) throw new Error(`Missing dedicated service hero image for ${route}`);
   const { root } = asset;
   const raster = asset.format === 'raster';
-  return <figure className={`service-showcase service-showcase--${scene}${raster ? "" : " service-showcase--diagram"}${asset.people ? " service-showcase--people" : ""}`} aria-label={`${title} illustrative scene`}>
+  return <figure className={`service-showcase service-showcase--${scene}${raster ? "" : " service-showcase--diagram"}${asset.people ? " service-showcase--people" : ""}`} aria-label={`${title} illustrative scene`} data-tilt data-tilt-max="5">
     <picture>
       {raster && <source type="image/avif" srcSet={`${root}-640.avif 640w, ${root}-960.avif 960w, ${root}-1280.avif 1280w`} sizes="(max-width: 800px) 90vw, 48vw" />}
-      <img className="service-showcase__photo" src={raster ? `${root}-960.webp` : `${root}.svg`} width="960" height="720" alt={imageDescription ?? `${asset.description ? `AI-generated illustration: ${asset.description}` : `Illustrative ${title.toLowerCase()} scene`} — not a photograph of our facilities or customers`} loading="eager" />
+      <img data-showcase-depth className="service-showcase__photo" src={raster ? `${root}-960.webp` : `${root}.svg`} width="960" height="720" alt={imageDescription ?? `${asset.description ? `AI-generated illustration: ${asset.description}` : `Illustrative ${title.toLowerCase()} scene`} — not a photograph of our facilities or customers`} loading="eager" />
     </picture>
     <div className="service-showcase__note"><span>YOUR NEXT CHAPTER</span><strong>{item.title}</strong><small>Explore {title.toLowerCase()}</small></div>
     <ul className="service-showcase__tiles" aria-label={scene === 'social' ? 'Example social engagement, not actual results' : `${title} themes`}>

@@ -15,8 +15,8 @@ export default function Office365Page() {
       <p className="office-kicker">BUILT FOR YOUR WORKDAY</p><h1>Big ideas.<br/><em>Better together.</em></h1>
       <p className="office-lead">Bring your team’s email and productivity tools together. Explore Microsoft 365, formerly Office 365, for a more connected workday.</p>
       <div className="office-actions"><a className="office-button" href="#office-plans">Explore plans ↗</a><Link className="office-hero-link" to="/contact">Talk to our team →</Link></div><p className="office-caption">YOUR WORK, WORKING TOGETHER &nbsp; / &nbsp; CLOUDHOST247</p>
-    </div><div className="office-visual productivity-scene productivity-scene--microsoft">
-      <img className="ch-service-art" src="/media/brands/team-collaboration.webp" width="1200" height="900" alt="Illustrative office scene of two colleagues collaborating at a laptop" loading="eager" />
+    </div><div className="office-visual productivity-scene productivity-scene--microsoft" data-tilt data-tilt-max="5">
+      <img data-showcase-depth className="ch-service-art" src="/media/brands/team-collaboration.webp" width="1200" height="900" alt="Illustrative office scene of two colleagues collaborating at a laptop" loading="eager" />
       <div className="productivity-note"><span className="productivity-note-label">SPACE FOR YOUR NEXT IDEA</span><strong>Work better, together.</strong><span>Create. Connect. Collaborate.</span></div>
       <ul className="productivity-apps" aria-label="Microsoft productivity apps">
         {([['word', 'Word'], ['excel', 'Excel'], ['powerpoint', 'PowerPoint'], ['outlook', 'Outlook'], ['teams', 'Teams']] as const).map(([slug, label]) => <li key={slug}><img src={`/media/brands/microsoft-${slug}.svg`} alt={`${label} logo`} width="40" height="40"/><span>{label}</span></li>)}

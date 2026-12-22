@@ -77,6 +77,11 @@ describe('email trace API', () => {
     return { userId, token: signAuthToken(env, { sub: userId, role, email }) };
   }
 
+  // Seeds are anchored to the run clock, not a fixed date: the summary and domain views
+  // window by trailing 30d from `new Date()`, so fixed timestamps age out of every window
+  // (this suite went red on 2026-12-08 for exactly that reason — seeds of 2026-11-08).
+  const seedNow = Date.now();
+
   function event(overrides: Partial<EmailTraceEventInsert>): EmailTraceEventInsert {
     const traceId = overrides.traceId ?? '1xYzAb-000123-CD';
     const recipient = overrides.recipient ?? 'recipient@alpha.example';
@@ -92,7 +97,7 @@ describe('email trace API', () => {
       smtpResponseCode: 250,
       smtpResponseText: '250 2.0.0 Ok',
       remoteHostname: 'mx.example.org',
-      eventTimestamp: new Date('2026-11-08T09:14:03.000Z'),
+      eventTimestamp: new Date(seedNow - 2 * 60 * 60_000),
       sourceEventHash: randomUUID().replace(/-/g, '').padEnd(64, '0').slice(0, 64),
       ...overrides,
     };
@@ -109,7 +114,7 @@ describe('email trace API', () => {
         eventType: 'bounce',
         smtpResponseCode: 550,
         smtpResponseText: '550 5.1.1 No such user',
-        eventTimestamp: new Date('2026-11-08T10:00:00.000Z'),
+        eventTimestamp: new Date(seedNow - 60 * 60_000),
       }),
       event({
         customerId: customerB.userId,
@@ -219,7 +224,7 @@ describe('email trace API', () => {
     });
     expect(timeline.statusCode).toBe(200);
     const timelineBody = timeline.json() as { events: Array<{ occurredAt: string }> };
-    expect(timelineBody.events.map((entry) => entry.occurredAt)).toEqual(['2026-11-08T10:00:00.000Z']);
+    expect(timelineBody.events.map((entry) => entry.occurredAt)).toEqual([new Date(seedNow - 60 * 60_000).toISOString()]);
   });
 
   it('filters by status and rejects an unknown status instead of ignoring it', async () => {

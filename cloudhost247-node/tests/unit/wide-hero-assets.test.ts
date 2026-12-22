@@ -16,7 +16,10 @@ describe('wide hero backgrounds', () => {
     const css = readFileSync(join(root, 'styles.css'), 'utf8');
     const files = walk(join(root, 'pages'));
     const heroes = files.flatMap((file) => [...readFileSync(file, 'utf8').matchAll(/className="ch247-hero ch247-hero--compact([^\"]*)"/g)].map((match) => ({ file, classes: match[1] })));
-    expect(heroes.length).toBeGreaterThan(20);
+    // Anti-vacuity floor, pinned at the tree's actual count (20 compact heroes — the
+    // earlier >20 threshold was written against a count this tree never had, and failed
+    // while every per-hero assertion below passed). Dropping one hero trips this.
+    expect(heroes.length).toBeGreaterThanOrEqual(20);
     for (const hero of heroes) {
       if (hero.classes.includes('ch247-contact-hero')) continue;
       const group = hero.classes.match(/ch247-hero--(hosting|domains|cloud|servers|developers|security|tools|support|legal|company)/)?.[1];

@@ -12,8 +12,8 @@ export default function GoogleWorkspacePage() {
       <p className="workspace-kicker">A CONNECTED WORKDAY</p><h1>Your best work.<br/><em>All in one place.</em></h1>
       <p className="workspace-lead">Bring your team’s email and everyday collaboration tools together. Explore Google Workspace options for a more connected way to work.</p>
       <div className="workspace-actions"><a className="workspace-button" href="#workspace-plans">Explore plans ↗</a><Link className="workspace-hero-link" to="/contact">Talk to our team →</Link></div><p className="workspace-caption">A MORE CONNECTED WORKDAY &nbsp; / &nbsp; CLOUDHOST247</p>
-    </div><div className="workspace-visual productivity-scene">
-      <img className="ch-service-art" src="/media/brands/google-productivity-reference.webp" width="1202" height="882" alt="Google productivity tools alongside a professional in a bright office" loading="eager" />
+    </div><div className="workspace-visual productivity-scene" data-tilt data-tilt-max="5">
+      <img data-showcase-depth className="ch-service-art" src="/media/brands/google-productivity-reference.webp" width="1202" height="882" alt="Google productivity tools alongside a professional in a bright office" loading="eager" />
       <div className="productivity-scene-caption"><span className="productivity-status-dot" />Familiar tools. More possibilities.</div>
     </div></div></section>
     <div className="workspace-strip"><div className="workspace-wrap"><span>EMAIL</span><span>✳</span><span>COLLABORATION</span><span>✳</span><span>YOUR TEAM</span></div></div>
