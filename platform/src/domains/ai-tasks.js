@@ -57,6 +57,9 @@ function publicTask(row) {
     ...(row.approved_at ? { approvedAt: row.approved_at } : {}),
     ...(row.outcome ? { outcome: row.outcome } : {}),
     ...(row.failure_reason ? { failureReason: row.failure_reason } : {}),
+    ...(row.context?.recommendation ? { recommendation: row.context.recommendation } : {}),
+    ...(row.context?.order ? { order: row.context.order } : {}),
+    ...(row.context?.ticketReference ? { ticketReference: row.context.ticketReference } : {}),
   };
 }
 

@@ -34,6 +34,7 @@ import AdminInvoiceDetailPage from './pages/AdminInvoiceDetailPage.jsx';
 import AdminLedgerPage from './pages/AdminLedgerPage.jsx';
 import AdminSmsPage from './pages/AdminSmsPage.jsx';
 import AdminAiOpsPage from './pages/AdminAiOpsPage.jsx';
+import AiAssistantPage from './pages/AiAssistantPage.jsx';
 import AdminOrdersPage from './pages/AdminOrdersPage.jsx';
 import AdminOrderDetailPage from './pages/AdminOrderDetailPage.jsx';
 import AdminDomainServicesPage from './pages/AdminDomainServicesPage.jsx';
@@ -118,6 +119,7 @@ export default function App() {
           <nav className="app-nav" aria-label="Dashboard">
             <NavLink to="/account" className={({ isActive }) => (isActive ? 'active' : '')}>Overview</NavLink>
             <NavLink to="/support" className={({ isActive }) => (isActive ? 'active' : '')}>Support</NavLink>
+            <NavLink to="/ai-assistant" className={({ isActive }) => (isActive ? 'active' : '')}>AI Assistant</NavLink>
             <NavLink to="/services" className={({ isActive }) => (isActive ? 'active' : '')}>Services</NavLink>
             <NavLink to="/dns" className={({ isActive }) => (isActive ? 'active' : '')}>DNS</NavLink>
             <NavLink to="/cloudflare" className={({ isActive }) => (isActive ? 'active' : '')}>Cloudflare</NavLink>
@@ -145,6 +147,7 @@ export default function App() {
         <Route path="/" element={<Navigate to="/account" replace />} />
         <Route path="/account" element={<Gate><DashboardPage /></Gate>} />
         <Route path="/support" element={<Gate><SupportPage /></Gate>} />
+        <Route path="/ai-assistant" element={<Gate><AiAssistantPage /></Gate>} />
         <Route path="/catalog" element={<CatalogPage />} />
         <Route path="/cart" element={<Gate><CartPage /></Gate>} />
         <Route path="/services" element={<Gate><ServicesPage /></Gate>} />
