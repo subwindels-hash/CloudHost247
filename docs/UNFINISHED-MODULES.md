@@ -414,6 +414,10 @@ Not "unfinished code", but none of these may be called done until the gate close
   second reset form. If, as the in-repo evidence indicates, core renders the modern
   `password-reset-container` / `account-payment-methods` flows instead, C7-C9 close as
   verified-vestigial with no change.
+- **`modules/servers/RDP/` - SUPERSEDED 2026-12-22: the secure rebuild was restored** (byte-for-byte
+  from `f8df7de`; vendor files removed; see NAME-LIST completion log). The paragraph below records the
+  2026-10-02 vendor state for history; it is no longer the active module. Provider authorization and
+  licence prerequisites remain unsatisfied, so the module stays staging-blocked either way.
 - **`modules/servers/RDP/` - the vendor archive was extracted over the secure rebuild (2026-10-02, at the
   owner's explicit direction).** `RDP.zip` (SHA-256 `89bf89129458032ffe9efff4000f5c695d0534cc05e785b3a2602ec9784c5aa2`,
   the hash the gate pins) was extracted into the module path and then deleted from the tree, which is what

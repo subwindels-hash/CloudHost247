@@ -29,7 +29,7 @@ evidence.
 
 | ID | Item | Evidence/status | Owner | Closure |
 |---|---|---|---|---|
-| P2-1 | Quarantined migrations 0023/0024/0025/0041 | never executed; loader-enforced exclusion | owner | Explicit written authorization + staging rehearsal each file |
+| P2-1 | Migrations 0023/0024/0025/0041 — quarantine **lifted in code 2026-12-22** (frozen-set review; skip/refuse/authorize machinery retained and re-pinned) | still never executed against a real database; staging rehearsal outstanding | owner | Explicit written authorization + staging rehearsal each file (runbook Steps 0–4) |
 | P2-2 | Error-monitoring sink (Sentry-class) | none configured; sanitized local errors verified | owner decision | sink integrated; alert thresholds documented |
 | P2-3 | Edge/fleet-wide rate limiting | in-code limits verified per-instance (429s live) | ops | WAF/edge config + load test of 429 behavior across instances |
 | P2-4 | Backup cadence + off-host storage (RPO/RTO) | method proven; schedule needs hosting cron + S3 target | infra | scheduled backups + restore drill on production topology |

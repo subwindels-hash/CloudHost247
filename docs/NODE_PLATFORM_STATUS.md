@@ -829,7 +829,7 @@ sub-phase before the next one begins.
   - Provider Gateways: `src/payments/stripe-gateway.ts` (HMAC-SHA256, 300s freshness), `src/payments/paypal-gateway.ts` (CRC32, RSA-SHA256, SSRF IP blocking, cert cache), `src/payments/paystack-gateway.ts` (HMAC-SHA512), `src/payments/sandbox-gateway.ts`.
   - Invariant Enforcement: Zero-trust validation (B1 currency parity, B2 owner parity, B4 amount ceiling, B5 order parity), lease takeover crash recovery (60s lease), row-level locks `FOR UPDATE`, append-only billing ledger.
   - Test Suite: `tests/integration/webhooks-api.test.ts` (32/32 integration tests covering all providers, concurrency bursts, replay protection, SSRF rejection, and invariant checks).
-- **Production Status:** NOT EXECUTED IN PRODUCTION. PR #12 remains OPEN and UNMERGED. Remote `main` untouched. Zero live credentials configured.
+- **Production Status:** NOT EXECUTED IN PRODUCTION. PR #12 is CLOSED and unmerged (verified via `gh`, 2026-12-22). Remote `main` untouched. Zero live credentials configured.
 
 ---
 
@@ -870,7 +870,7 @@ sub-phase before the next one begins.
   - Staff Reconciliation Health Endpoint: `GET /api/v1/admin/billing/reconciliation`.
   - Multi-Gateway E2E Lifecycle Suite: `tests/integration/billing-lifecycle-e2e.test.ts` (Order $\to$ Invoice $\to$ Payment $\to$ Settlement $\to$ Customer Ledger $\to$ Admin Review $\to$ Partial & Full Refund Lifecycle $\to$ Invariant Audit).
   - Full Platform Verification: **48 / 48 test files passing (371 / 371 total tests passing)** with 0 vulnerabilities.
-- **Production Status:** PREPARED AND TESTED ONLY. PR #12 remains OPEN and UNMERGED. Remote `main` untouched (zero drift).
+- **Production Status:** PREPARED AND TESTED ONLY. PR #12 is CLOSED and unmerged (verified via `gh`, 2026-12-22). Remote `main` untouched (zero drift).
 
 ---
 
