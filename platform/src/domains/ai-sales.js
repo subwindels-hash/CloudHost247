@@ -25,7 +25,7 @@ const { v } = require('../core/validate');
 const { uuidv7 } = require('../lib/ids');
 const { authenticate } = require('../lib/auth');
 const { rateLimit, userOrIp } = require('../core/ratelimit');
-const { getOrCreateCart, resolvePlan } = require('./commerce');
+const { prepareCheckoutFromRecommendation } = require('../lib/ai-executor');
 const {
   TRANSITIONS, canTransition, resolveAgent, applyApprovalExpiry, recordEvent, transitionTask,
   TERMINAL_STATUSES,
@@ -253,66 +253,28 @@ function register(router, deps) {
       });
     }
 
-    // Resolve every plan against the CURRENT catalog first: if anything was changed or
-    // withdrawn since the recommendation, nothing is added and the customer is told.
-    const resolved = [];
-    try {
-      for (const item of recommendation.items) {
-        if (!item.planSlug) continue;
-        const { plan, pricing } = await resolvePlan(store, item.planSlug, item.billingCycle);
-        resolved.push({ item, plan, pricing });
+    const prepared = await prepareCheckoutFromRecommendation(store, auth.id, recommendation);
+    if (!prepared.ok) {
+      if (prepared.code === 'no_purchasable_items') {
+        return ctx.code(409).json({ error: 'no_recommendation', message: 'This task has no purchasable items to prepare.' });
       }
-    } catch (error) {
       return ctx.code(409).json({
         error: 'checkout_preparation_failed',
         message: 'A recommended product is no longer available at its published terms. Please review the recommendation with support before continuing.',
-        detail: String(error?.message ?? error),
+        detail: prepared.detail,
       });
     }
-    if (resolved.length === 0) {
-      return ctx.code(409).json({ error: 'no_recommendation', message: 'This task has no purchasable items to prepare.' });
-    }
-
-    const cart = await getOrCreateCart(store, auth.id, null);
-    const { rows: existing } = await store.table('cart_items').find({ cart_id: cart.id });
-    const added = [];
-    const priceChanges = [];
-    for (const { item, plan, pricing } of resolved) {
-      const domain = item.role === 'domain' ? (item.domainName ?? null) : null;
-      const alreadyThere = existing.some((row) => row.plan_id === plan.id
-        && row.billing_cycle === item.billingCycle
-        && (row.domain ?? null) === domain);
-      if (alreadyThere) continue;
-      await store.table('cart_items').insert({
-        id: uuidv7(), cart_id: cart.id, plan_id: plan.id, quantity: 1,
-        billing_cycle: item.billingCycle, currency: pricing.currency,
-        unit_price: pricing.price, setup_fee: pricing.setup_fee, domain,
-      });
-      added.push(item.planSlug);
-      if (Number(pricing.price) !== Number(item.price) || Number(pricing.setup_fee ?? 0) !== Number(item.setupFee ?? 0)) {
-        priceChanges.push({
-          planSlug: item.planSlug, was: item.price, now: Number(pricing.price),
-          wasSetupFee: item.setupFee ?? 0, nowSetupFee: Number(pricing.setup_fee ?? 0),
-        });
-      }
-    }
-
-    const checkout = {
-      cartId: cart.id,
-      preparedAt: new Date().toISOString(),
-      itemsAdded: added,
-      priceChanges,
-    };
+    const checkout = prepared.checkout;
     const patch = { context: { ...task.context, checkout } };
     await store.table('ai_agent_tasks').updateById(task.id, patch);
     const updated = { ...task, ...patch };
     await recordEvent(store, updated, {
       actor: 'system',
       type: 'CHECKOUT_PREPARED',
-      summary: `Checkout prepared in cart: ${added.length} item(s) added from the approved recommendation.`,
-      metadata: { cartId: cart.id, itemsAdded: added },
+      summary: `Checkout prepared in cart: ${checkout.itemsAdded.length} item(s) added from the approved recommendation.`,
+      metadata: { cartId: checkout.cartId, itemsAdded: checkout.itemsAdded },
     });
-    await audit(ctx, 'AI_SALES_CHECKOUT_PREPARED', updated.id, { cartId: cart.id, itemsAdded: added, priceChanges });
+    await audit(ctx, 'AI_SALES_CHECKOUT_PREPARED', updated.id, { cartId: checkout.cartId, itemsAdded: checkout.itemsAdded, priceChanges: checkout.priceChanges });
     return ctx.json({
       task: publicTask(updated),
       alreadyPrepared: false,

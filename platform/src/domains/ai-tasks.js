@@ -27,6 +27,9 @@ const {
   TASK_STATUSES, TERMINAL_STATUSES, canTransition, resolveAgent, applyApprovalExpiry,
   recordEvent, transitionTask, listEvents, runAgentTool,
 } = require('../lib/ai-tasks');
+const {
+  EXECUTION_NEXT_STEPS, executeApprovedTask, reconcileTask,
+} = require('../lib/ai-executor');
 
 const name = 'ai-tasks';
 
@@ -338,6 +341,120 @@ function register(router, deps) {
   });
 
   // ===========================================================================
+  // Controlled execution (Phase 6)
+  // ===========================================================================
+
+  const executionWindowMinutes = () => Number(deps.config.AI_TASK_EXECUTION_WINDOW_MINUTES) || 1440;
+
+  router.post(`${CUSTOMER}/:id/execute`, async (ctx) => {
+    const auth = await authenticate(ctx, deps);
+    aiLimit(ctx);
+    const task = await ownTask(auth, ctx.params.id);
+    if (!task) return notFound(ctx);
+    if (!['sales.agent', 'purchasing.agent'].includes(task.agent_slug)) {
+      return ctx.code(409).json({
+        error: 'not_transactional_agent',
+        message: 'Only sales and purchasing tasks execute transactions.',
+      });
+    }
+
+    // Idempotent replay: a completed execution returns its order, never a second one.
+    if (task.status === 'COMPLETED' && task.context?.order?.orderId) {
+      return ctx.json({
+        executed: true, alreadyExecuted: true, task: publicTask(task),
+        order: task.context.order, nextSteps: EXECUTION_NEXT_STEPS,
+      });
+    }
+    if (task.status !== 'EXECUTION') {
+      return ctx.code(409).json({
+        error: 'not_approved',
+        message: 'Execution requires an approved task (approve the recommendation first).',
+      });
+    }
+
+    const result = await executeApprovedTask(store, task, { executionWindowMinutes: executionWindowMinutes() });
+    if (result.ok) {
+      await audit(ctx, 'AI_TASK_EXECUTED', result.task.id, {
+        orderId: result.order.id, reference: result.order.reference,
+        invoiceId: result.invoice.id, total: result.order.total, currency: result.order.currency,
+      });
+      return ctx.json({
+        executed: true,
+        task: publicTask(result.task),
+        order: {
+          orderId: result.order.id, reference: result.order.reference,
+          total: result.order.total, currency: result.order.currency,
+        },
+        invoice: {
+          id: result.invoice.id, number: result.invoice.number,
+          total: result.invoice.total, status: result.invoice.status,
+        },
+        nextSteps: EXECUTION_NEXT_STEPS,
+      });
+    }
+    if (result.code === 'approval_stale') {
+      await audit(ctx, 'AI_TASK_EXECUTION_STALE', task.id, { approvedAt: task.approved_at });
+      return ctx.code(409).json({
+        error: 'approval_stale',
+        message: 'This approval is too old to execute against. The task has been routed for review — please start a fresh consultation.',
+        task: publicTask(result.task),
+      });
+    }
+    if (result.code === 'verification_failed') {
+      await audit(ctx, 'AI_TASK_VERIFICATION_FAILED', task.id, { failures: result.failures });
+      return ctx.json({
+        executed: false, verificationFailed: true,
+        task: publicTask(result.task),
+        order: result.task.context?.order ?? null,
+        message: 'The order was submitted but could not be verified against the billing records, so the task is routed to reconciliation instead of being marked complete. No further action is needed from you yet.',
+      });
+    }
+    await audit(ctx, 'AI_TASK_EXECUTION_FAILED', task.id, { code: result.code, detail: result.detail ?? null });
+    return ctx.code(409).json({
+      error: result.code,
+      message: 'Execution could not proceed. Nothing was charged; the task remains approved so it can be retried once the issue is resolved.',
+      detail: result.detail ?? null,
+      task: publicTask(task),
+    });
+  });
+
+  async function handleReconcile(ctx, { admin }) {
+    const auth = admin ? await asAdmin(ctx, deps) : await authenticate(ctx, deps);
+    const task = admin
+      ? await applyApprovalExpiry(store, await getTask(ctx.params.id))
+      : await ownTask(auth, ctx.params.id);
+    if (!task) return notFound(ctx);
+    if (!['VERIFICATION', 'OUTCOME_UNKNOWN', 'RECONCILIATION_REQUIRED'].includes(task.status)) {
+      return ctx.code(409).json({
+        error: 'not_reconcilable',
+        message: 'Only tasks in VERIFICATION, OUTCOME_UNKNOWN or RECONCILIATION_REQUIRED can be reconciled.',
+      });
+    }
+    const result = await reconcileTask(store, task);
+    await audit(ctx, result.ok ? 'AI_TASK_RECONCILED' : 'AI_TASK_RECONCILIATION_FAILED', task.id, {
+      code: result.code ?? null, failures: result.failures ?? null,
+    });
+    return ctx.json({
+      task: publicTask(result.task),
+      reconciled: result.ok,
+      ...(result.code ? { code: result.code } : {}),
+      ...(result.order ? {
+        order: {
+          orderId: result.order.id, reference: result.order.reference,
+          total: result.order.total, currency: result.order.currency,
+        },
+        invoice: {
+          id: result.invoice.id, number: result.invoice.number,
+          total: result.invoice.total, status: result.invoice.status,
+        },
+        nextSteps: EXECUTION_NEXT_STEPS,
+      } : {}),
+    });
+  }
+
+  router.post(`${CUSTOMER}/:id/reconcile`, (ctx) => handleReconcile(ctx, { admin: false }));
+
+  // ===========================================================================
   // Admin routes
   // ===========================================================================
 
@@ -365,6 +482,7 @@ function register(router, deps) {
   });
 
   router.post(`${ADMIN}/:id/transition`, (ctx) => handleTransition(ctx, { admin: true }));
+  router.post(`${ADMIN}/:id/reconcile`, (ctx) => handleReconcile(ctx, { admin: true }));
 }
 
 module.exports = { name, register };

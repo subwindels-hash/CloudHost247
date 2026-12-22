@@ -161,6 +161,81 @@ function publicCart(cart, items, details = new Map()) {
   };
 }
 
+/**
+ * Submit the customer's open cart as an order — order + items + invoice + ledger charge,
+ * atomically. This is exactly the checkout route's write, factored out so the AI task
+ * executor (Phase 6) submits through the same single path rather than a second
+ * implementation of the money write. Throws NotFoundError (no open cart) or
+ * ValidationError (empty cart), as the route always has.
+ */
+async function submitCartOrder(store, userId) {
+  const cart = await store.table('carts').findOne({ user_id: userId, status: 'open' });
+  if (!cart) throw new NotFoundError('Your cart is empty');
+
+  const { rows: items } = await store.table('cart_items').find({ cart_id: cart.id });
+  if (items.length === 0) throw new ValidationError('Your cart has no items');
+
+  const result = {};
+  await store.transaction(async (tx) => {
+    const subtotal = round2(items.reduce((s, i) => s + i.unit_price * i.quantity + i.setup_fee, 0));
+
+    const order = await tx.table('orders').insert({
+      id: uuidv7(),
+      user_id: userId,
+      cart_id: cart.id,
+      reference: `ORD-${Date.now().toString(36).toUpperCase()}${Math.floor(Math.random() * 900 + 100)}`,
+      currency: cart.currency,
+      subtotal,
+      total: subtotal,
+      status: 'pending',
+    });
+
+    for (const item of items) {
+      await tx.table('order_items').insert({
+        id: uuidv7(),
+        order_id: order.id,
+        plan_id: item.plan_id,
+        quantity: item.quantity,
+        billing_cycle: item.billing_cycle,
+        unit_price: item.unit_price,
+        line_total: round2(item.unit_price * item.quantity + item.setup_fee),
+      });
+    }
+
+    const invoice = await tx.table('invoices').insert({
+      id: uuidv7(),
+      user_id: userId,
+      order_id: order.id,
+      number: `INV-${Date.now().toString(36).toUpperCase()}${Math.floor(Math.random() * 900 + 100)}`,
+      currency: cart.currency,
+      subtotal,
+      total: subtotal,
+      status: 'unpaid',
+      due_at: new Date(Date.now() + 7 * 86400_000).toISOString(),
+    });
+
+    await tx.table('billing_ledger').insert({
+      id: uuidv7(),
+      user_id: userId,
+      invoice_id: invoice.id,
+      entry_type: 'charge',
+      amount: subtotal,
+      currency: cart.currency,
+      description: `Order ${order.reference}`,
+      idempotency_key: `charge:${order.id}`,
+    });
+
+    await tx.table('carts').updateById(cart.id, { status: 'converted' });
+    result.orderId = order.id;
+    result.invoiceId = invoice.id;
+    result.reference = order.reference;
+    result.subtotal = subtotal;
+    result.currency = cart.currency;
+    result.cartId = cart.id;
+  });
+  return result;
+}
+
 function register(router, deps) {
   const { store } = deps;
 
@@ -241,72 +316,8 @@ function register(router, deps) {
   /** Checkout: cart -> order + invoice + ledger charge, atomically. */
   router.post('/api/v1/orders', async (ctx) => {
     const auth = await authenticate(ctx, deps);
-    const cart = await store.table('carts').findOne({ user_id: auth.id, status: 'open' });
-    if (!cart) throw new NotFoundError('Your cart is empty');
-
-    const { rows: items } = await store.table('cart_items').find({ cart_id: cart.id });
-    if (items.length === 0) throw new ValidationError('Your cart has no items');
-
-    await store.transaction(async (tx) => {
-      const subtotal = round2(items.reduce((s, i) => s + i.unit_price * i.quantity + i.setup_fee, 0));
-
-      const order = await tx.table('orders').insert({
-        id: uuidv7(),
-        user_id: auth.id,
-        cart_id: cart.id,
-        reference: `ORD-${Date.now().toString(36).toUpperCase()}${Math.floor(Math.random() * 900 + 100)}`,
-        currency: cart.currency,
-        subtotal,
-        total: subtotal,
-        status: 'pending',
-      });
-
-      for (const item of items) {
-        await tx.table('order_items').insert({
-          id: uuidv7(),
-          order_id: order.id,
-          plan_id: item.plan_id,
-          quantity: item.quantity,
-          billing_cycle: item.billing_cycle,
-          unit_price: item.unit_price,
-          line_total: round2(item.unit_price * item.quantity + item.setup_fee),
-        });
-      }
-
-      const invoice = await tx.table('invoices').insert({
-        id: uuidv7(),
-        user_id: auth.id,
-        order_id: order.id,
-        number: `INV-${Date.now().toString(36).toUpperCase()}${Math.floor(Math.random() * 900 + 100)}`,
-        currency: cart.currency,
-        subtotal,
-        total: subtotal,
-        status: 'unpaid',
-        due_at: new Date(Date.now() + 7 * 86400_000).toISOString(),
-      });
-
-      await tx.table('billing_ledger').insert({
-        id: uuidv7(),
-        user_id: auth.id,
-        invoice_id: invoice.id,
-        entry_type: 'charge',
-        amount: subtotal,
-        currency: cart.currency,
-        description: `Order ${order.reference}`,
-        idempotency_key: `charge:${order.id}`,
-      });
-
-      await tx.table('carts').updateById(cart.id, { status: 'converted' });
-      ctx.locals.orderId = order.id;
-      ctx.locals.invoiceId = invoice.id;
-      ctx.locals.reference = order.reference;
-    });
-
-    ctx.code(201).json({
-      orderId: ctx.locals.orderId,
-      invoiceId: ctx.locals.invoiceId,
-      reference: ctx.locals.reference,
-    });
+    const { orderId, invoiceId, reference } = await submitCartOrder(store, auth.id);
+    ctx.code(201).json({ orderId, invoiceId, reference });
   });
 
   router.get('/api/v1/orders', async (ctx) => {
@@ -601,4 +612,4 @@ function register(router, deps) {
   }));
 }
 
-module.exports = { name, register, getOrCreateCart, resolvePlan };
+module.exports = { name, register, getOrCreateCart, resolvePlan, submitCartOrder };
