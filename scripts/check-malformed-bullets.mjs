@@ -82,12 +82,23 @@ const VENDOR_RELAXED_PREFIXES = [
   'modules/gateways/blockonomics/assets/js/vendors/',
 ];
 /**
- * Vendored files whose ORIGINAL bytes (as pinned in docs/independent-rebuild/original-file-manifest.sha256)
- * contain a single Private Use Area glyph. The release gate hashes these files byte-for-byte, so they
- * cannot be edited to remove it. Exempt from the Private Use Area rule only; every other rule still applies.
+ * Vendored files whose bytes are retained verbatim and contain Private Use Area glyphs they arrived
+ * with. Either the release gate hashes them byte-for-byte (soyoustart/lang/french.php, pinned in
+ * docs/independent-rebuild/original-file-manifest.sha256) or they are third-party captures kept as
+ * provenance records, where editing the bytes to remove a glyph would falsify the capture. Exempt
+ * from the Private Use Area rule only; every other rule still applies.
  *   - soyoustart/lang/french.php: "L'Europe" followed by a symbol-font glyph (U+F0D7).
+ *   - docs/platform-logo-licenses/asp-net-LICENSE.txt and its copy under
+ *     cloudhost247-node/frontend/public/platform-originals/: verbatim captures of Microsoft's
+ *     ASP.NET license page, kept as license provenance. The captured page header carries two
+ *     icon-font glyphs (U+E721, U+E972) around the Search/Sign-in controls; they are part of the
+ *     capture, not authored content.
  */
-const VENDOR_PUA_EXEMPT_FILES = new Set(['modules/addons/soyoustart/lang/french.php']);
+const VENDOR_PUA_EXEMPT_FILES = new Set([
+  'modules/addons/soyoustart/lang/french.php',
+  'docs/platform-logo-licenses/asp-net-LICENSE.txt',
+  'cloudhost247-node/frontend/public/platform-originals/asp-net-LICENSE.txt',
+]);
 
 /**
  * Extensions that are binary, and therefore never inspected as text. Known exception: the legacy

@@ -71,7 +71,7 @@
       "title": "Server provisioning",
       "summary": "CloudHost247 keeps the customer-facing operating-system catalog separate from provider image identifiers:",
       "source": "docs/SERVER_PROVISIONING.md",
-      "bytes": 56244
+      "bytes": 57633
     },
     {
       "slug": "server-agent",
@@ -80,7 +80,7 @@
       "title": "Server agent",
       "summary": "The agent source lives in /server-agent/ (its own package, zero npm dependencies, Node ≥ 20). See /server-agent/README.md for install instructions and the request-authentication spec. This document is",
       "source": "docs/SERVER_AGENT.md",
-      "bytes": 11351
+      "bytes": 12503
     },
     {
       "slug": "platform-services-architecture",
