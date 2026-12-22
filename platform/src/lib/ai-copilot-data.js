@@ -63,11 +63,12 @@ async function emailIndex(store, userIds) {
 // ============================================================================ admin queries
 
 /** Payment attempts the gateway refused, in the window. Real rows, with the reason that was recorded. */
-async function listFailedPayments(store, { days = 1, now = Date.now() } = {}) {
+async function listFailedPayments(store, { days = 1, userId = null, now = Date.now() } = {}) {
   return guard(async () => {
     const since = now - days * 86_400_000;
     const statuses = new Set(['failed', 'rejected', 'declined']);
     const rows = (await store.table('payments').all())
+      .filter((row) => !userId || row.user_id === userId)
       .filter((row) => statuses.has(String(row.status ?? '').toLowerCase()) && new Date(row.created_at).getTime() >= since)
       .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
     const emails = await emailIndex(store, rows.map((row) => row.user_id));

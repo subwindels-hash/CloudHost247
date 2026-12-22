@@ -93,6 +93,7 @@ const DOMAINS = [
   require('./domains/ai-os'),
   require('./domains/ai-tasks'),
   require('./domains/ai-sales'),
+  require('./domains/ai-account'),
 
   // Tools
   require('./domains/tools'),

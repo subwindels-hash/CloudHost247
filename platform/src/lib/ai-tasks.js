@@ -36,6 +36,7 @@
 const { uuidv7 } = require('./ids');
 const {
   searchKnowledge, listInvoices, listCustomerSubscriptions, listExpiringDomains,
+  listFailedPayments, listExpiringSsl, getCustomerProfile,
 } = require('./ai-copilot-data');
 const { findCatalogOptions, checkDomainAvailability, SALES_KINDS } = require('./ai-sales');
 
@@ -50,7 +51,10 @@ const TERMINAL_STATUSES = ['COMPLETED', 'CANCELLED', 'FAILED'];
 /** The lifecycle, as edges. Anything not listed here is not a legal move. */
 const TRANSITIONS = Object.freeze({
   UNDERSTANDING: ['INFORMATION_GATHERING', 'AWAITING_INFORMATION', 'CANCELLED', 'ESCALATED'],
-  INFORMATION_GATHERING: ['AVAILABILITY_CHECK', 'AWAITING_INFORMATION', 'CANCELLED', 'ESCALATED'],
+  // IG -> COMPLETED exists for read-only consultation tasks (account.agent) that conclude
+  // with everything answered; the transition routes refuse it for transactional agents,
+  // which must pass approval and verification to complete (see domains/ai-tasks.js).
+  INFORMATION_GATHERING: ['AVAILABILITY_CHECK', 'AWAITING_INFORMATION', 'COMPLETED', 'CANCELLED', 'ESCALATED'],
   AWAITING_INFORMATION: ['UNDERSTANDING', 'INFORMATION_GATHERING', 'CANCELLED', 'ESCALATED'],
   AVAILABILITY_CHECK: ['RECOMMENDATION', 'AWAITING_INFORMATION', 'FAILED', 'CANCELLED', 'ESCALATED'],
   RECOMMENDATION: ['AWAITING_APPROVAL', 'AWAITING_INFORMATION', 'CANCELLED', 'ESCALATED'],
@@ -82,7 +86,10 @@ const AGENTS = Object.freeze({
   'account.agent': {
     name: 'Account Agent',
     customerFacing: true,
-    tools: ['knowledge.search', 'account.invoices.list', 'account.subscriptions.list', 'account.domains.list'],
+    tools: [
+      'knowledge.search', 'account.invoices.list', 'account.subscriptions.list', 'account.domains.list',
+      'account.payments.failed', 'account.ssl.expiring', 'account.profile',
+    ],
   },
   'technical-support.agent': { name: 'Technical Support Agent', customerFacing: true, tools: ['knowledge.search'] },
   'customer-support.agent': { name: 'Customer Support Agent', customerFacing: true, tools: ['knowledge.search'] },
@@ -107,6 +114,20 @@ const TOOLS = Object.freeze({
     kind: 'read',
     // Scoped by userId in the data layer: a customer sees only their own domains.
     run: (store, { userId, params }) => listExpiringDomains(store, { userId, days: params.days }),
+  },
+  'account.payments.failed': {
+    kind: 'read',
+    // Scoped by userId (Phase 4 added the filter; the admin copilot keeps the unscoped path).
+    run: (store, { userId, params }) => listFailedPayments(store, { userId, days: params.days }),
+  },
+  'account.ssl.expiring': {
+    kind: 'read',
+    run: (store, { userId, params }) => listExpiringSsl(store, { userId, days: params.days }),
+  },
+  'account.profile': {
+    kind: 'read',
+    // Counts only — the profile projection carries no policy-bearing fields.
+    run: (store, { userId }) => getCustomerProfile(store, { userId }),
   },
   'catalog.options': {
     kind: 'read',

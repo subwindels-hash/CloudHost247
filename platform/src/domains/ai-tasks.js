@@ -196,6 +196,12 @@ function register(router, deps) {
         message: 'Execution requires explicit customer approval through the approve endpoint.',
       });
     }
+    if (body.to === 'COMPLETED' && task.status === 'INFORMATION_GATHERING' && task.agent_slug !== 'account.agent') {
+      return ctx.code(409).json({
+        error: 'completion_not_available',
+        message: 'Only read-only consultations can conclude from information gathering; this task must proceed through recommendation, approval and verification.',
+      });
+    }
     if (!canTransition(task.status, body.to)) {
       return ctx.code(409).json({
         error: 'invalid_transition', from: task.status, to: body.to,
