@@ -61,4 +61,30 @@ describe('migration 0025: extend auth_audit_log for admin billing events', () =>
       )
     ).rejects.toThrow();
   });
+
+  it('widens orders.payment_status so a partial refund can actually be recorded (regression: the 2026-12-22 prod-mode gap)', async () => {
+    // 0016 created payment_status as varchar(16) while its CHECK already allowed the 18-character
+    // 'partially_refunded'. Live code (billing-service partial-refund path) writes exactly that
+    // value, so without this migration's widening to varchar(20) every production partial refund
+    // failed with "value too long". Test/dev databases always applied 0025 and hid this; the widening
+    // is pinned here directly so it cannot regress silently. (The audit CHECK half of 0025 is
+    // superseded by later supersets in 0059–0119; the widening has no later equivalent.)
+    const width = await client.query<{ maxLen: number }>(
+      `SELECT character_maximum_length AS "maxLen" FROM information_schema.columns
+       WHERE table_schema = 'public' AND table_name = 'orders' AND column_name = 'payment_status'`
+    );
+    expect(width.rows[0]!.maxLen).toBe(20);
+
+    const userRes = await client.query<{ id: string }>(
+      `INSERT INTO users (id, email, password_hash, full_name, role)
+       VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+      [randomUUID(), 'buyer@example.com', 'hash', 'Buyer', 'customer']
+    );
+    const orderRes = await client.query<{ payment_status: string }>(
+      `INSERT INTO orders (id, user_id, subtotal_amount, total_amount, payment_status)
+       VALUES ($1, $2, 10.00, 10.00, 'partially_refunded') RETURNING payment_status`,
+      [randomUUID(), userRes.rows[0].id]
+    );
+    expect(orderRes.rows[0]!.payment_status).toBe('partially_refunded');
+  });
 });

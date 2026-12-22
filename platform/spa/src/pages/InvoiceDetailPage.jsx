@@ -21,6 +21,7 @@ export default function InvoiceDetailPage() {
   const [message, setMessage] = useState('');
   const [pending, setPending] = useState('');
   const [sandbox, setSandbox] = useState(null); // { paymentId, sandboxToken }
+  const [bitcoin, setBitcoin] = useState(null); // { address, expectedSatoshis, cryptoCurrency }
 
   const load = useCallback(async () => {
     setError('');
@@ -70,6 +71,16 @@ export default function InvoiceDetailPage() {
       } else if (res.sandboxToken) {
         setSandbox({ paymentId: res.paymentId, sandboxToken: res.sandboxToken });
         setMessage('Sandbox payment created. Simulate the provider result below to settle the invoice.');
+      } else if (res.address && res.cryptoCurrency === 'BTC') {
+        // Blockonomics (Phase 5E / Module #5): the server issued a fresh deposit address and
+        // priced the invoice in satoshis. Show exactly what to send — the UI never derives it.
+        setBitcoin({
+          address: res.address,
+          expectedSatoshis: res.expectedSatoshis,
+          paymentId: res.paymentId,
+        });
+        setMessage('Send the exact amount in Bitcoin to the deposit address below to settle this invoice.');
+        pollPayment(res.paymentId).catch(() => {});
       } else {
         setMessage('Payment started. Checking the provider for a result…');
         pollPayment(res.paymentId).catch(() => {});
@@ -110,7 +121,7 @@ export default function InvoiceDetailPage() {
     );
   }
 
-  const { invoice, ledger } = data;
+  const { invoice, ledger, items, payments, order, customer } = data;
   const balance = invoiceBalance(invoice);
 
   return (
@@ -132,6 +143,32 @@ export default function InvoiceDetailPage() {
       <div className="grid-2">
         <section className="card">
           <h2>Amount</h2>
+          {(customer || order?.reference) && (
+            <dl className="detail">
+              {customer && <div><dt>Billed to</dt><dd>{customer.name} ({customer.email})</dd></div>}
+              {order?.reference && <div><dt>Order</dt><dd>{order.reference}</dd></div>}
+            </dl>
+          )}
+
+          {items && items.length > 0 && (
+            <table className="table">
+              <thead>
+                <tr><th>Description</th><th>Billing period</th><th>Unit price</th><th>Qty</th><th>Subtotal</th></tr>
+              </thead>
+              <tbody>
+                {items.map((item) => (
+                  <tr key={item.id}>
+                    <td>{item.description}{item.planName ? ` — ${item.planName}` : ''}</td>
+                    <td>{item.billingPeriod ? humanizeStatus(item.billingPeriod) : '—'}</td>
+                    <td>{formatMoney(item.unitPrice, item.currency)}</td>
+                    <td>{item.quantity}</td>
+                    <td>{formatMoney(item.lineTotal, item.currency)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+
           <dl className="detail">
             <div><dt>Subtotal</dt><dd>{formatMoney(invoice.subtotal, invoice.currency)}</dd></div>
             {(invoice.discountTotal ?? 0) > 0 && (
@@ -170,6 +207,23 @@ export default function InvoiceDetailPage() {
                   ))}
                 </ul>
               )}
+              {bitcoin && (
+                <div className="bitcoin-instructions">
+                  <p>
+                    Send exactly <strong>{bitcoin.expectedSatoshis} satoshis</strong> in Bitcoin to the
+                    deposit address below. The invoice settles once the payment confirms — keep this
+                    page open, it re-checks automatically.
+                  </p>
+                  <p><code className="code-inline">{bitcoin.address}</code></p>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => { navigator.clipboard?.writeText(bitcoin.address); }}
+                  >
+                    Copy address
+                  </button>
+                </div>
+              )}
               {sandbox && (
                 <div className="row row-wrap">
                   <p className="muted">
@@ -185,6 +239,25 @@ export default function InvoiceDetailPage() {
         </section>
 
         <section className="card">
+          <h2>Payment history</h2>
+          {!payments || payments.length === 0 ? <p className="muted">No payment attempts yet.</p> : (
+            <ul className="list">
+              {payments.map((payment) => (
+                <li key={payment.id}>
+                  <span>
+                    <strong>{payment.gateway}</strong>
+                    <span className="muted"> {humanizeStatus(payment.status)}</span>
+                    {payment.failureReason && <span className="muted"> — {payment.failureReason}</span>}
+                  </span>
+                  <span>
+                    {formatMoney(payment.amount, payment.currency)}
+                    <span className="muted"> · {formatDate(payment.createdAt, { withTime: true })}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+
           <h2>Ledger</h2>
           {ledger.length === 0 ? <p className="muted">No entries for this invoice.</p> : (
             <ul className="list">

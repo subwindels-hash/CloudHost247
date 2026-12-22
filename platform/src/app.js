@@ -47,6 +47,8 @@ const DOMAINS = [
   require('./domains/payments'),
   require('./domains/webhooks'),
   require('./domains/admin-billing'),
+  require('./domains/admin-sms'),
+  require('./domains/herosms-webhooks'),
 
   // Hosting & services
   require('./domains/services'),
@@ -89,6 +91,10 @@ const DOMAINS = [
   // AI
   require('./domains/ai-support'),
   require('./domains/ai-os'),
+  require('./domains/ai-tasks'),
+  require('./domains/ai-sales'),
+  require('./domains/ai-account'),
+  require('./domains/ai-techsupport'),
 
   // Tools
   require('./domains/tools'),

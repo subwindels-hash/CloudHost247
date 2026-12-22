@@ -1,7 +1,9 @@
 /**
- * Integration tests for the four admin-billing routes that were still missing:
- * GET /admin/invoices/:id, POST /admin/invoices/:id/cancel and the manual-payment
- * confirm/reject pair.
+ * Integration tests for the admin-billing surface: invoice detail, cancellation,
+ * manual-payment confirm/reject, plus the Phase 5F parity pins — the list's order
+ * join and status filter, catalog-resolved line-item names, the refund cap
+ * invariant with audit attribution, ledger-derived reconciliation, and the
+ * 401/403 RBAC matrix across every staff route.
  */
 'use strict';
 
@@ -241,6 +243,162 @@ test('integration: manual payment confirmation and rejection', async (t) => {
       }, admin);
       assert.strictEqual(unknown.status, 404);
       assert.match(unknown.data.message, /No payment was found with that id/);
+    });
+  } finally {
+    await close();
+  }
+});
+
+test('integration: admin billing list, reconciliation, refund invariants and RBAC matrix', async (t) => {
+  const { base, app, close } = await startServer({ SANDBOX_PAYMENTS: 'true' });
+  try {
+    await seedCatalog(app.store);
+    const customer = (await register(base, 'parity-cust@example.com')).data.accessToken;
+    const admin = await adminToken(base, app, 'parity-admin@example.com');
+    const adminUser = await app.store.table('users').findOne({ email: 'parity-admin@example.com' });
+
+    async function newInvoiceId() {
+      await jsonFetch(base, {
+        path: '/api/v1/cart/items', method: 'POST',
+        body: { planSlug: 'starter', billingCycle: 'monthly', quantity: 1 },
+      }, customer);
+      const order = await jsonFetch(base, { path: '/api/v1/orders', method: 'POST', body: {} }, customer);
+      return order.data.invoiceId;
+    }
+
+    async function settle(invoiceId) {
+      const pay = await jsonFetch(base, {
+        path: `/api/v1/invoices/${invoiceId}/payments`, method: 'POST', body: { gateway: 'manual' },
+      }, customer);
+      assert.strictEqual(pay.status, 201);
+      const confirmed = await jsonFetch(base, {
+        path: `/api/v1/admin/payments/${pay.data.payment.id}/confirm-manual`, method: 'POST', body: {},
+      }, admin);
+      assert.strictEqual(confirmed.status, 200, JSON.stringify(confirmed.data));
+    }
+
+    const invoiceId = await newInvoiceId();
+
+    await t.test('every staff route refuses anonymous callers (401) and customers (403)', async () => {
+      const routes = [
+        { method: 'GET', path: '/api/v1/admin/invoices' },
+        { method: 'GET', path: `/api/v1/admin/invoices/${invoiceId}` },
+        { method: 'GET', path: '/api/v1/admin/billing/ledger' },
+        { method: 'GET', path: '/api/v1/admin/billing/reconciliation' },
+        { method: 'POST', path: `/api/v1/admin/invoices/${invoiceId}/refund`, body: { reason: 'x' } },
+        { method: 'POST', path: `/api/v1/admin/invoices/${invoiceId}/cancel`, body: { reason: 'x' } },
+      ];
+      for (const route of routes) {
+        assert.strictEqual((await jsonFetch(base, route)).status, 401, `anonymous ${route.method} ${route.path}`);
+        assert.strictEqual((await jsonFetch(base, route, customer)).status, 403, `customer ${route.method} ${route.path}`);
+      }
+    });
+
+    await t.test('list rows carry the joined parent order', async () => {
+      const list = await jsonFetch(base, { path: '/api/v1/admin/invoices' }, admin);
+      assert.strictEqual(list.status, 200);
+      const row = list.data.invoices.find((r) => r.id === invoiceId);
+      assert.ok(row, 'the seeded invoice is listed');
+      const stored = await app.store.table('invoices').findById(invoiceId);
+      const order = await app.store.table('orders').findById(stored.order_id);
+      assert.strictEqual(row.orderId, stored.order_id);
+      assert.strictEqual(row.orderNumber, order.reference, 'the order reference rides along');
+    });
+
+    await t.test('detail line items resolve product and plan names from the catalog', async () => {
+      const detail = await jsonFetch(base, { path: `/api/v1/admin/invoices/${invoiceId}` }, admin);
+      assert.strictEqual(detail.status, 200);
+      assert.strictEqual(detail.data.invoice.items.length, 1);
+      assert.strictEqual(detail.data.invoice.items[0].productName, 'Web Hosting');
+      assert.strictEqual(detail.data.invoice.items[0].planName, 'Starter');
+    });
+
+    await t.test('an unpaid invoice cannot be refunded', async () => {
+      const res = await jsonFetch(base, {
+        path: `/api/v1/admin/invoices/${invoiceId}/refund`, method: 'POST', body: { reason: 'too soon' },
+      }, admin);
+      assert.strictEqual(res.status, 400);
+      assert.match(res.data.message, /Cannot refund an invoice with status 'unpaid'/);
+    });
+
+    await settle(invoiceId);
+
+    await t.test('the refund reason is mandatory and the amount must be positive', async () => {
+      const noReason = await jsonFetch(base, {
+        path: `/api/v1/admin/invoices/${invoiceId}/refund`, method: 'POST', body: { amount: 1 },
+      }, admin);
+      assert.strictEqual(noReason.status, 400, 'a reason is mandatory for audit compliance');
+
+      const zero = await jsonFetch(base, {
+        path: `/api/v1/admin/invoices/${invoiceId}/refund`, method: 'POST', body: { amount: 0, reason: 'x' },
+      }, admin);
+      assert.strictEqual(zero.status, 400);
+      assert.match(zero.data.message, /Refund amount must be positive/);
+
+      const negative = await jsonFetch(base, {
+        path: `/api/v1/admin/invoices/${invoiceId}/refund`, method: 'POST', body: { amount: -5, reason: 'x' },
+      }, admin);
+      assert.strictEqual(negative.status, 400);
+      assert.match(negative.data.message, /Refund amount must be positive/);
+    });
+
+    await t.test('a partial refund walks the status, appends a ledger row and audits with attribution', async () => {
+      const res = await jsonFetch(base, {
+        path: `/api/v1/admin/invoices/${invoiceId}/refund`, method: 'POST',
+        body: { amount: 4, reason: 'Customer returned the item' },
+      }, admin);
+      assert.strictEqual(res.status, 200, JSON.stringify(res.data));
+      assert.strictEqual(res.data.refunded, 4);
+      assert.strictEqual(res.data.status, 'partially_refunded');
+
+      const stored = await app.store.table('invoices').findById(invoiceId);
+      assert.strictEqual(stored.status, 'partially_refunded');
+
+      const { rows: refunds } = await app.store.table('billing_ledger').find({
+        invoice_id: invoiceId, entry_type: 'refund',
+      });
+      assert.strictEqual(refunds.length, 1, 'exactly one append-only refund row');
+      assert.strictEqual(Number(refunds[0].amount), 4);
+      assert.match(refunds[0].description, /Refund of .*: Customer returned the item/);
+
+      const auditRow = await app.store.table('audit_logs').findOne({
+        action: 'admin_invoice_refunded', entity_id: invoiceId,
+      });
+      assert.ok(auditRow, 'the refund is audited');
+      assert.strictEqual(auditRow.actor_id, adminUser.id, 'attributed to the acting admin');
+      assert.strictEqual(auditRow.entity_type, 'invoice');
+      assert.strictEqual(auditRow.after.amount, 4);
+      assert.strictEqual(auditRow.after.reason, 'Customer returned the item');
+      assert.strictEqual(auditRow.after.status, 'partially_refunded');
+    });
+
+    await t.test('the partially_refunded status filter finds the invoice', async () => {
+      const filtered = await jsonFetch(base, {
+        path: '/api/v1/admin/invoices?status=partially_refunded',
+      }, admin);
+      assert.strictEqual(filtered.status, 200);
+      assert.ok(filtered.data.invoices.some((r) => r.id === invoiceId), 'the refunded invoice is listed');
+      assert.ok(filtered.data.invoices.every((r) => r.status === 'partially_refunded'), 'the filter is exact');
+    });
+
+    await t.test('reconciliation is the ledger\'s own arithmetic', async () => {
+      const { rows } = await app.store.table('billing_ledger').find({});
+      const usd = rows.filter((r) => String(r.currency ?? 'USD').toUpperCase() === 'USD');
+      const round2 = (n) => Math.round(n * 100) / 100;
+      const sum = (type) => usd.filter((r) => r.entry_type === type).reduce((s2, r) => s2 + Number(r.amount ?? 0), 0);
+      const expected = {
+        charges: sum('charge'), payments: sum('payment'), refunds: sum('refund'), credits: sum('credit'),
+      };
+      expected.outstanding = round2(expected.charges - expected.payments - expected.refunds - expected.credits);
+
+      const recon = await jsonFetch(base, { path: '/api/v1/admin/billing/reconciliation' }, admin);
+      assert.strictEqual(recon.status, 200);
+      for (const key of ['charges', 'payments', 'refunds', 'credits', 'outstanding']) {
+        assert.strictEqual(round2(Number(recon.data[key])), round2(expected[key]), `reconciliation ${key}`);
+      }
+      assert.strictEqual(recon.data.entries, usd.length, 'every USD ledger row is counted');
+      assert.strictEqual(recon.data.refunds, 4, 'the partial refund is in the money position');
+      assert.deepStrictEqual(recon.data.otherCurrencies, {}, 'no foreign-currency rows in this run');
     });
   } finally {
     await close();

@@ -219,6 +219,10 @@ export class SolusvmProviderAdapter implements InfrastructureProviderAdapter {
     return this.getServerStatus(providerServerId);
   }
 
+  // Snapshots refused — re-verified 2026-12-22: the SolusVM 1 admin command set
+  // (api/admin/command.php) has no snapshot action. The enumerated vserver-* actions
+  // (create, boot, shutdown, reboot, suspend, rescue, mountiso, console, info, ...) contain
+  // no snapshot verb; snapshots are a SolusVM 2 API surface, which this adapter does not speak.
   async createSnapshot(_providerServerId: string, _description: string): Promise<Record<string, unknown>> {
     throw new ProviderError('UNSUPPORTED_OPERATION', 'SolusVM 1 does not expose snapshots through the admin API', false);
   }

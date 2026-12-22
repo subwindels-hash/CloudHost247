@@ -102,6 +102,8 @@ const envSchema = v.object({
   RATE_LIMIT_WINDOW_MS: v.coerce.number().int().positive().default(60000),
   RATE_LIMIT_MAX: v.coerce.number().int().positive().default(300),
   RATE_LIMIT_AUTH_MAX: v.coerce.number().int().positive().default(20),
+  AI_TASK_APPROVAL_TTL_MINUTES: v.coerce.number().int().positive().default(30),
+  AI_TASK_EXECUTION_WINDOW_MINUTES: v.coerce.number().int().positive().default(1440),
 
   // --- framing (sandbox/preview hosts only) ---
   // Space-separated CSP sources allowed to embed the app in an iframe, e.g.
@@ -122,11 +124,29 @@ const envSchema = v.object({
   // Blockonomics does not sign its callback: the URL it calls carries this secret as a query
   // parameter (the WHMCS plugin's CallbackSecret). It is compared in constant time.
   BLOCKONOMICS_CALLBACK_SECRET: v.string().min(16).optional(),
+  // Address-issuance credential (Bearer token on POST /api/new_address). Distinct from the callback
+  // secret above: the API key *spends* (asks the provider to watch a new address for a checkout),
+  // the callback secret only *verifies*. Bitcoin checkout needs both; callbacks need only the secret.
+  BLOCKONOMICS_API_KEY: v.string().min(8).optional(),
   // Confirmations required before a BTC payment settles. Operator setting, never the callback's.
   BLOCKONOMICS_CONFIRMATIONS: v.coerce.number().int().min(0).max(6).default(2),
   // When true, the sandbox gateway can be charged/completed without a live PSP. Refused in
   // production so a misconfigured prod host cannot mint "paid" invoices.
   SANDBOX_PAYMENTS: boolSchema.default('true'),
+
+  // --- SMS activation providers (optional) ---
+  // HeroSMS virtual numbers for receiving SMS codes (src/lib/sms-providers/). The key enables
+  // spending from the provider wallet (buying numbers), so it is sender-side only: unset means
+  // every provider call refuses by name. Base URLs default to the provider's documented hosts
+  // and exist for tests/proxies.
+  HERO_SMS_API_KEY: v.string().min(8).optional(),
+  HERO_SMS_BASE_URL: v.string().max(300).optional(),
+  HERO_SMS_ACCOUNT_BASE_URL: v.string().max(300).optional(),
+  // Inbound OTP push (src/domains/herosms-webhooks.js) has no signature scheme: either the
+  // documented source-IP allowlist applies, or — behind a proxy, where the socket peer is the
+  // proxy — a shared secret the operator puts in the configured webhook URL. Secret wins when set.
+  HERO_SMS_WEBHOOK_SECRET: v.string().min(16).optional(),
+  HERO_SMS_WEBHOOK_SOURCE_IPS: v.string().max(500).optional(),
 
   // --- passkeys / WebAuthn (optional) ---
   // Origins the browser may complete a ceremony on, in addition to APP_URL's own origin (for

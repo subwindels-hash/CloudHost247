@@ -37,19 +37,20 @@ sub-phase before the next one begins.
 
 ### Standing restrictions until the user explicitly lifts them
 
-- **Migrations 0023, 0024, 0025, and 0041**: Prepared and tested migration artifacts only. **NOT authorized for production execution**; do not run against any production database until separately authorized.
-  - **Enforced in code, not only in this document.** `cloudhost247-node/database/migrate.ts` holds
-    those four artifacts in `QUARANTINED_MIGRATIONS`; a production `migrate up` never executes them.
-    Standalone artifacts are skipped and reported, and if a pending migration depends on a skipped
-    artifact the entire run refuses **before any DDL**, so no production database is upgraded past
-    the frozen set or left half-migrated. `migrate status` marks them, and the only way to apply one
-    is an explicit per-run authorization (`AUTHORIZED_MIGRATIONS=<versions>`). This does **not**
-    authorize anything: 0023, 0024, 0025, and 0041 remain NOT executed in production.
-  - Practical consequence: because 0041 creates the `operating_systems`/`infrastructure_providers`
-    tables that 0042+ build on, a production database cannot advance beyond 0040 until 0041 is
-    separately authorized — the run refuses rather than failing midway.
+- **Migrations 0023, 0024, 0025, and 0041 — quarantine lifted 2026-12-22** (owner-directed
+  frozen-set review; see §Frozen-set review below for the per-migration evidence). They were
+  prepared-and-tested-only artifacts held back by `QUARANTINED_MIGRATIONS` in
+  `cloudhost247-node/database/migrate.ts`; that map is now empty, so a confirmed production
+  `migrate up` applies the full chain instead of refusing at 0040. Lifting the quarantine
+  executes nothing by itself: production runs still require explicit confirmation (`--yes`)
+  after a verified backup, no production database was touched by the review, and taking the
+  webhook pipeline live against a real database and real gateways still follows
+  `docs/WEBHOOK_PIPELINE_UNFREEZE_RUNBOOK.md`. The enforcement machinery (skip/report,
+  whole-run refusal before any DDL when a dependent is pending, per-run `AUTHORIZED_MIGRATIONS`,
+  `migrate status` marking) is retained and pinned by
+  `tests/integration/migration-quarantine.test.ts` for any future hold.
 - **Production Safety**: Zero production financial records modified. Zero deployment executed.
-- **PR #12 (`subwindels-hash/CloudHost247#12`)**: Remains **OPEN and UNMERGED**.
+- **PR #12 (`subwindels-hash/CloudHost247#12`)**: **CLOSED and unmerged** (verified 2026-12-22 via `gh pr view 12`: state CLOSED, `mergedAt: null` — it addressed a Phase 5A add-to-cart 500; the earlier "remains OPEN" wording here was stale).
 - **Historical Integrity**: Current state is preserved: no history rewrite, no force-push, no whole-PR revert.
 
 ### Formal Acceptance Summary
@@ -63,7 +64,7 @@ sub-phase before the next one begins.
 
 ### Migration 0023 Status
 - **Artifact**: `cloudhost247-node/database/migrations/0023_enforce_billing_invariants.sql` (SHA-256: `7a98a4a758686db2c15d8043da5381dbdb9c835d8934a4c4591efa8a66b2fe3d`).
-- **Status**: **PREPARED AND TESTED ONLY — NOT EXECUTED IN PRODUCTION.**
+- **Status**: quarantine **lifted 2026-12-22** (frozen-set review, below) — the artifact now applies on a confirmed production run like any other migration. It has still **not been executed against any production database**; that remains an operator action gated by `--yes`, a verified backup, and the §7 pre-flight sweep in `recovery/check-production-state.sql`.
 
 ### Staging & Verification Limitations
 - **cPanel Staging**: **BLOCKED / NOT PERFORMED** (no cPanel environment or credentials available).
@@ -828,7 +829,7 @@ sub-phase before the next one begins.
   - Provider Gateways: `src/payments/stripe-gateway.ts` (HMAC-SHA256, 300s freshness), `src/payments/paypal-gateway.ts` (CRC32, RSA-SHA256, SSRF IP blocking, cert cache), `src/payments/paystack-gateway.ts` (HMAC-SHA512), `src/payments/sandbox-gateway.ts`.
   - Invariant Enforcement: Zero-trust validation (B1 currency parity, B2 owner parity, B4 amount ceiling, B5 order parity), lease takeover crash recovery (60s lease), row-level locks `FOR UPDATE`, append-only billing ledger.
   - Test Suite: `tests/integration/webhooks-api.test.ts` (32/32 integration tests covering all providers, concurrency bursts, replay protection, SSRF rejection, and invariant checks).
-- **Production Status:** NOT EXECUTED IN PRODUCTION. PR #12 remains OPEN and UNMERGED. Remote `main` untouched. Zero live credentials configured.
+- **Production Status:** NOT EXECUTED IN PRODUCTION. PR #12 is CLOSED and unmerged (verified via `gh`, 2026-12-22). Remote `main` untouched. Zero live credentials configured.
 
 ---
 
@@ -843,6 +844,7 @@ sub-phase before the next one begins.
   - Backend Customer Ledger Route: `GET /api/v1/billing/ledger` in `src/routes/billing.ts` & `src/services/billing-service.ts`.
   - Frontend Test Suites: `frontend/tests/unit/invoices-page.test.tsx`, `frontend/tests/unit/invoice-detail-page.test.tsx`, `frontend/tests/unit/payment-modal.test.tsx`, `frontend/tests/unit/billing-page.test.tsx`.
 - **Invariants Preserved:** Non-authoritative client status views, integer-cent arithmetic, multi-tenant isolation (404 on unowned records), zero production execution.
+- **Platform-tree completion (2026-12-22):** the `platform/` port is now gap-filled to the same spec — `platform/src/domains/billing.js` detail carries line items (catalog-resolved names via the parent order), payment-attempt history, linked order and billed-to customer; the list carries a server-computed per-currency summary (unpaid/paid counts, outstanding in integer minor units, currencies never merged); ledger rows carry `invoiceId` and the ledger response a standing block (active services, unpaid count). `BillingPage.jsx` renders summary cards, the outstanding alert, Pay now and ledger-to-invoice links; `InvoiceDetailPage.jsx` renders line items, payment history, the receipt identity block, and the Blockonomics deposit instructions from the Module #5 initiation quote (exact satoshis, never derived client-side). Pinned by the extended `platform/tests/spa-billing-screens.test.js`; full platform suite 884/884, SSR smoke and `vite build` green. No migrations (§6 exclusion).
 
 ---
 
@@ -857,6 +859,7 @@ sub-phase before the next one begins.
   - Unpaid Invoice Cancellation: `POST /api/v1/admin/invoices/:id/cancel` cancelling unpaid invoices and active payment attempts.
   - Global Financial Ledger: `frontend/src/pages/AdminLedgerPage.tsx` (`/admin/ledger`) and `GET /api/v1/admin/billing/ledger`.
   - Test Suites: `tests/integration/admin-billing-api.test.ts`, `tests/integration/migration-0025.test.ts`, and frontend unit test suites in `frontend/tests/unit/admin-*.test.tsx`.
+- **Platform-tree completion (2026-12-22):** the `platform/` port was verified against the same spec — invoice list with search/status filtering, detail, ledger filters, per-currency reconciliation computed from the append-only ledger, refund under the cap invariant (over-refund refused by name as `INVALID_REFUND_AMOUNT` before anything is written), cancel/void, and manual confirm/reject. Gap-filled in this pass: the list now joins the parent order (`orderId`/`orderNumber`) and pages; detail line items resolve product and plan names live from the catalog instead of echoing the stored description; the SPA directory gained summary cards, the `partially_refunded` filter and pagination, and the detail page a Plan column. Platform money/vocabulary differ from the TS tree by design: the refund amount is fixed-point major units (`amount`, not the spec's `amountCents`), cancelled invoices carry status `void` (orders take `cancelled`), orders have no `payment_status` column so refund state lives on the invoice and the ledger, and audits use the platform `admin_invoice_*` actions in `audit_logs`. Pinned by the new RBAC-matrix/refund-invariant block in `platform/tests/admin-billing.test.js` alongside the screen contract; full platform suite 893/893, SSR smoke and `vite build` green.
 
 ---
 
@@ -868,7 +871,8 @@ sub-phase before the next one begins.
   - Staff Reconciliation Health Endpoint: `GET /api/v1/admin/billing/reconciliation`.
   - Multi-Gateway E2E Lifecycle Suite: `tests/integration/billing-lifecycle-e2e.test.ts` (Order $\to$ Invoice $\to$ Payment $\to$ Settlement $\to$ Customer Ledger $\to$ Admin Review $\to$ Partial & Full Refund Lifecycle $\to$ Invariant Audit).
   - Full Platform Verification: **48 / 48 test files passing (371 / 371 total tests passing)** with 0 vulnerabilities.
-- **Production Status:** PREPARED AND TESTED ONLY. PR #12 remains OPEN and UNMERGED. Remote `main` untouched (zero drift).
+- **Platform-tree completion (2026-12-22):** the automated reconciliation engine is ported as `platform/src/lib/reconciliation.js` (`runFinancialReconciliation(store)`) — the same B1–B5 + R1 invariant matrix, violations naming the offending record, audited-record counts, per-(entry_type, currency) ledger totals and latency. The admin route returns it as `report` alongside the untouched 5F money-position keys (the TS route wraps the report alone as `{ report }`). Adaptations are platform-shaped, not semantic: the checks compute over the table store instead of SQL JOINs, the settled payment status is `succeeded`, and `ledgerTotals.totalAmount` is a number (fixed-point major units) rather than the TS SQL string. The spec's L1 balance identity is definitional on both trees (balances are ledger-derived, never stored), so it is not a checkable invariant. `AdminBillingPage` renders the health verdict, the invariant matrix and any violations. Pinned by the new `platform/tests/billing-lifecycle-e2e.test.js` (manual partial→full refund lifecycle with ledger conservation, multi-item checkout + unpaid cancellation, sandbox settlement through the genuine webhook path, endpoint clean-health with the staff gate, and a planted-corruption pass proving B1/B3 violations are detected by record id) plus extended screen-contract pins; full platform suite 899/899, SSR smoke and `vite build` green. No migrations.
+- **Production Status:** PREPARED AND TESTED ONLY. PR #12 is CLOSED and unmerged (verified via `gh`, 2026-12-22). Remote `main` untouched (zero drift).
 
 ---
 
@@ -1298,7 +1302,10 @@ sub-phase before the next one begins.
   `tests/integration/migration-quarantine.test.ts` (8) pins the quarantined set, the doc-to-code list,
   the fail-closed whole-run refusal, the standalone skip, the explicit authorization path, and that
   `migrate status` marks them; `tests/integration/migrate.test.ts` was updated for the new production
-  semantics.
+  semantics. **Superseded 2026-12-22:** the migration quarantine was lifted in code after frozen-set
+  review (§Frozen-set review below) — a confirmed production run now applies 0024 like any other
+  migration. The pipeline's own operational freeze (no live-gateway verification performed, no
+  production secrets configured) is unchanged.
 - **Nothing about authorization changed.** `docs/PROPOSED_SCOPE_WEBHOOK_PIPELINE.md` keeps its
   "NOT AUTHORIZED · NOT IMPLEMENTED · NOT DEPLOYED" stamp, migration 0024 remains prepared-only, PR #12
   remains open and unmerged, and no production database, credential, or financial record was touched.
@@ -1869,3 +1876,151 @@ sub-phase before the next one begins.
   by a code path that does not record one, have no row, and the API says `recordedOnly: true`.
 - **No browser verification.** The UI was exercised through jsdom contract tests, not a real browser;
   the register row stays `Implemented but not fully verified`.
+
+## Provider-adapter capability audit — every refusal re-verified, none flipped (2026-12-22)
+
+The §1.4 refusal list in `docs/UNFINISHED-BUILD-CODE-NAME-LIST.md` was re-audited end to end
+against provider documentation. **No capability flag flipped and no behaviour changed**: every
+refusal is correct for the API surface its adapter implements. What changed is the accuracy of
+the stated reasons where they had gone stale:
+
+- **Contabo `resize`/`console`/`metrics`** — stand. The only upgrade endpoint purchases add-ons
+  ("currently only firewalling and private network addon is allowed"); plan changes are Control
+  Panel actions. No VNC/console or metrics operation exists in the current API reference.
+- **SolusVM 1 `snapshot`** — stands. The enumerated `api/admin/command.php` vserver actions
+  contain no snapshot verb; snapshots are a SolusVM 2 API surface this adapter does not speak.
+- **Rescue four** — stand. AWS has no native rescue (serial console + root-volume restore are
+  the documented repair paths); DigitalOcean's Recovery ISO is Control-Panel only. Proxmox was
+  re-examined in depth: the PVE API offers only generic cdrom/boot-order config primitives for
+  the manual recovery procedure (operator-supplied ISO, no provider rescue system and no
+  credential semantics to return, and LXC cannot boot an ISO), so assembling a session would
+  invent semantics — refused, with the evidence now in `proxmox-adapter.ts` and
+  `docs/SERVER_PROVISIONING.md`. Virtualizor rescue is Enduser API (`:4083`) only; this adapter
+  authenticates as Admin (`:4085`).
+- **cPanel `restartApplication`/`applicationLogs`** — stand, rationale corrected. UAPI v138 does
+  have `WebApp::restart` and `WebApp::fetch_logs`, but only for apps registered in cPanel's
+  WebApp system; this adapter provisions hosting accounts (spec §35) and creates no WebApp
+  registrations, and WHM `restartservice` is server-wide. The earlier "no per-account restart
+  exists in WHM/UAPI" wording overstated the case; the adapter comments now say precisely why.
+- **Unchanged by design**: Kubernetes backup/restore (`K8S_BACKUP_REQUIRES_VELERO` — Velero is
+  cluster-side and asynchronous; the platform contract needs a retrievable archive), Docker/
+  Kubernetes hosting operations (`HOSTING_REQUIRES_CPANEL_ADAPTER`), mock `console`/`metrics`
+  (a simulator must not invent sessions or telemetry), and `UnavailableNativeProviderAdapter`
+  (fail-closed for undeclared provider kinds).
+- **Verified:** `adapter-capability-matrix` (76), `provider-rescue` (17), `provider-capability-truth`
+  (10), `provider-console-metrics-truth`, `contabo-adapter`, `provider-configuration`,
+  `infrastructure-provider-registry`, `undeclared-adapter-fail-closed`,
+  `deployment-adapter-operations`, `control-panel-adapters` — 206 tests green. The lesson this
+  audit re-confirms is the A23 one in reverse: a refusal is only honest while its evidence is
+  current, so the evidence is now written down where the refusal lives.
+
+## Frozen-set review — migrations 0023/0024/0025/0041 lifted in code; webhook go-live still frozen (2026-12-22)
+
+Owner-directed review of the four production-quarantined migrations and the frozen webhook
+pipeline. Method: read both artifacts and their consumers, then executed the verification the
+freeze had left to documentation. Baseline before any change: every non-production database
+already applies all four artifacts, and the suites exercising them were green — `migration-0023`,
+`migration-0024`, `migration-0025`, `migration-quarantine`, `migrate`, `billing-schema`,
+`payments-schema`, `billing-api`, `admin-billing-api`, `payments-api`, `webhooks-api`,
+`webhook-hardening`, `billing-lifecycle-e2e`, `webhook-secret-fail-closed`: **180 tests passed**.
+The two executable probes were also run against a fully migrated database (in-process PGlite via
+the tools' own exported runners, since this sandbox has no TCP PostgreSQL server): financial
+invariants **49/49** — with the one true-concurrency race check honestly *unproven* on a
+single-connection database (the sequential replay path is proven; run `npm run verify:financial`
+against real PostgreSQL to prove the race) — and payment authorization **39/39**.
+
+Per-migration decision (all four lifted; none retired — retiring an applied migration file would
+break checksum continuity for every database that has applied it):
+
+- **0025 — lifted; was load-bearing.** Its unique effect is widening `orders.payment_status`
+  varchar(16) → varchar(20): 0016's CHECK already allowed the 18-character `partially_refunded`
+  that the column physically could not store, and live code writes exactly that value on every
+  partial refund (`billing-service.ts`), so production partial refunds would have failed with
+  "value too long for type character varying(16)". No later migration widens the column. (0025's
+  audit-CHECK half is superseded by the superset lists in 0059–0119, which carry both
+  `webhook_payment_*` and `admin_invoice_*` types regardless.) The widening is now regression-pinned
+  in `migration-0025.test.ts`; before this review nothing tested it — dev/test always applied 0025.
+- **0024 — lifted; the pipeline freeze is unchanged.** Purely additive ledger table, written by
+  live webhook code (`src/db/webhook-events.ts`) on every delivery — leaving it quarantined
+  guaranteed broken deliveries the moment a secret was configured. Lifting it does **not** enable
+  the pipeline: every gateway still refuses all deliveries while its secret is unconfigured
+  (pinned by `webhook-secret-fail-closed`), and live-gateway verification has still never been
+  performed. Go-live remains gated by `docs/WEBHOOK_PIPELINE_UNFREEZE_RUNBOOK.md` Steps 0–4
+  (owner authorization for a named database, staging run, secrets, live verification).
+- **0023 — lifted.** B1–B4 were inside the accepted 5B scope; B5 (invoice↔order agreement) was
+  defense-in-depth added after the original authorization, which is why the artifact as a whole was
+  held. The application layer now enforces all five by construction — invoice creation copies
+  amounts from the order row (`INSERT … SELECT` with equality predicates on every amount), the only
+  invoice UPDATE touches `status`, ledger entries take user/currency from the invoice, and the
+  refund path writes no `payments` row — and the suites above pass with the triggers installed.
+  Triggers never scan historical rows, so the migration applies cleanly regardless of legacy data;
+  the residual operational risk (a legacy divergent row later blocking an UPDATE) is covered by the
+  new §7 pre-flight sweep in `recovery/check-production-state.sql`, to be run read-only before the
+  first production upgrade.
+- **0041 — lifted; production could not otherwise advance.** It creates the OS-catalog /
+  provisioning domain that 0042, 0043, 0047, 0048, 0049, 0051, 0052, 0054, 0056, 0059 and the live
+  provisioning code build on; while quarantined, a production run with any dependent pending
+  refused whole, capping production at 0040 permanently. Additive DDL (`IF NOT EXISTS` throughout),
+  applied by every test and dev database to date.
+
+What changed in code: `QUARANTINED_MIGRATIONS` in `database/migrate.ts` is now empty, its header
+recording this decision; the skip/refuse/authorize machinery is retained and re-pinned by the
+rewritten `migration-quarantine.test.ts`, which asserts the empty set as a decision, verifies a
+confirmed production run applies the full chain (including 0023's three triggers, 0024's table and
+0041's provisioning tables), checks this section agrees with the code, and injects a temporary
+entry to prove the refusal/skip/authorization behaviours still work if a future hold is added. The
+migration SQL files themselves were **not** edited: their checksums are recorded in every database
+that applied them, and their "NOT AUTHORIZED" headers now stand as history, like the restriction
+text above. **Nothing was executed against any production database**, no secret was configured and
+no gateway was contacted. The webhook pipeline therefore remains frozen *operationally*
+(`UNFINISHED-BUILD-CODE-NAME-LIST` §2 row 1) — code complete and locally verified, awaiting the
+runbook's staging execution and live-verification steps. The parallel `platform/` tree has its own
+schema/migration system (including its own `webhook_events`) and is untouched by this review.
+
+## Server-agent verification — five defects found by execution, fixed with regression tests (2026-12-22)
+
+The standalone agent in `server-agent/` (dependency-free Node ≥20; the only component that touches
+Docker on a customer's server) was read end to end against the control-plane mirror
+(`agent-client.ts`, `agent-protocol.ts`, `routes/agent.ts`). The contract matches: every path the
+client calls (`/v1/ping`, `/v1/system/report`, `/v1/apps/:project/{deploy,teardown,start,stop,
+restart,status,logs,healthcheck,backup,restore}`) exists with the same shape, the HMAC canonical
+form agrees in both directions (pinned by `agent-protocol-conformance`), and the outbound
+`/api/v1/agent/report` metrics + attestation fields are what `routes/agent.ts` and the provisioning
+gate consume. Five defects the existing fakes had hidden were then confirmed by execution and fixed:
+
+1. **Mail queue listing returned `"[object Object]"` in production.** `readQueue` awaited the
+   callback-style `child_process.execFile` without promisifying it, so the "output" was the
+   `ChildProcess` stringified. Tests passed because the fake already had the promisified shape.
+   Fixed with `util.promisify`; regression test now spawns a real stub `exim` on PATH.
+2. **Restore could write outside the project directory via a symlink member.** Member names were
+   checked for `/` prefix and `..`, but a member `volumes/escape -> /outside` has an innocent name;
+   GNU tar follows the link on extract and the next member beneath it lands outside (verified
+   empirically). Restores now inspect link members from `tar -tvzf` and refuse any symlink/hardlink
+   whose target resolves outside the project dir, before extraction. In-tree links (`node_modules/.bin`
+   style) stay allowed.
+3. **Healthcheck probes interpolated shell.** The http/tcp probes built a `sh -c` string from the
+   manifest's `port`/`path` verbatim. Ports must now be integers 1–65535 and paths must start with
+   `/` and carry no whitespace or shell metacharacters; anything else fails closed with
+   `healthy: false` and no probe runs. The probe URL is also single-quoted.
+4. **Unbounded request body; hung sockets on pre-route errors.** Bodies were buffered without a
+   cap (before authentication could run), and read/auth failures sat outside the routes' try/catch,
+   leaving the request unanswered. Bodies are now capped at 8 MiB while streaming (413, draining
+   so the response lands cleanly) and the whole handler is wrapped. New `server-agent/tests/server.test.js`
+   spawns the real server over HTTP.
+5. **`install.sh`:** the Node ≥20 check compared version strings (`"9.x"` passed, `"20.x"` failed);
+   the env file was written by heredoc, shell-expanding `$()`/backticks inside secrets; and an
+   upgrade re-run used `enable --now`, leaving the old process serving. All three fixed, plus an
+   explicit systemd-presence check and a `cd` to the script's own directory.
+
+Also: the loose database dump copied into `volumes/` for archiving is now deleted once tar has
+captured it (it previously sat in the live tree, readable by the app service), and the documentation
+claim that the agent pushes `POST /api/v1/agent/health` transitions is corrected — the endpoint
+exists control-plane-side, but the agent holds no check definitions after deploy and health is
+pull-based via `POST /v1/apps/:project/healthcheck`; `server.js` and `docs/SERVER_AGENT.md` now say so.
+
+**Verified:** `server-agent` suite 83 → **90 tests, all passing** (`node --test server-agent/tests/*.test.js`);
+Node `agent-protocol-conformance` + `agent-deployments-api` — **26 passed**. **Not claimed:**
+`install.sh` executed under a real systemd, the agent's compose operations against a real Docker
+daemon, a real network hop between agent and control plane, or a multi-gigabyte archive hash — this
+sandbox has no Docker. Closing that remainder needs a throwaway host rehearsal; see
+`docs/UNFINISHED-BUILD-CODE-NAME-LIST.md` §1.6.

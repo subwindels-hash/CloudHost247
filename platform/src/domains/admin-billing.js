@@ -4,6 +4,14 @@
  * Ported from cloudhost247-node/src/routes/admin-billing.ts. Reconciliation is computed from the
  * append-only ledger (charges vs payments vs refunds), never from mutable invoice fields, so it
  * reflects the true money position. Manual confirmations and refunds are audited.
+ *
+ * Phase 5F completion notes (2026-12-22): the platform's money is fixed-point major units
+ * (round2), so the refund body is `{ amount, reason }` where the spec's integer-cent shape is
+ * `{ amountCents, reason }` — same invariant, platform units (see the refund route). Cancelled
+ * invoices carry status `void` here (the spec/TS vocabulary says `cancelled`; orders take
+ * `cancelled`, invoices take `void`, consistently across commerce and billing). Audit actions
+ * follow the platform's `admin_invoice_*` family. Orders have no `payment_status` column on this
+ * platform, so refund state lives on the invoice and the ledger only.
  */
 'use strict';
 
@@ -13,6 +21,7 @@ const { uuidv7 } = require('../lib/ids');
 const { asAdmin } = require('../lib/auth');
 const { applySuccessfulPayment, round2 } = require('../lib/billing-apply');
 const { paymentDto } = require('../lib/payments-dto');
+const { runFinancialReconciliation } = require('../lib/reconciliation');
 
 const name = 'admin-billing';
 
@@ -108,6 +117,12 @@ function register(router, deps) {
         customers.set(row.user_id, await store.table('users').findById(row.user_id));
       }
     }
+    // Parent orders joined for the page being served (spec: rows carry order details).
+    const orderIds = new Set(rows.map((r) => r.order_id).filter(Boolean));
+    const { rows: orders } = orderIds.size
+      ? await store.table('orders').find((o) => orderIds.has(o.id))
+      : { rows: [] };
+    const orderById = new Map(orders.map((o) => [o.id, o]));
     ctx.json({
       invoices: rows.map((r) => {
         const customer = customers.get(r.user_id);
@@ -115,6 +130,8 @@ function register(router, deps) {
           id: r.id, userId: r.user_id, number: r.number, status: r.status,
           currency: r.currency, total: r.total, amountPaid: r.amount_paid,
           dueAt: r.due_at, createdAt: r.created_at,
+          orderId: r.order_id ?? null,
+          orderNumber: orderById.get(r.order_id)?.reference ?? null,
           userEmail: customer?.email ?? null,
           userFullName: customer?.full_name ?? null,
         };
@@ -188,11 +205,16 @@ function register(router, deps) {
       byCurrency[currency] = totalsFor(rows.filter((row) => codeOf(row) === currency));
     }
 
+    // Phase 5G: the invariant health report rides alongside the money position (the TS route
+    // wraps the same report as { report }); the totals above stay untouched for existing screens.
+    const report = await runFinancialReconciliation(store);
+
     ctx.json({
       currency: 'USD',
       ...usd,
       otherCurrencies: byCurrency, // reported as stored: the ledger's precision, not a currency's ideal
       note: 'USD totals only. Entries in other currencies are reported under otherCurrencies; they are never added into these figures.',
+      report,
     });
   }));
 
@@ -327,6 +349,24 @@ function register(router, deps) {
       ledger.filter((l) => l.entry_type === 'refund').reduce((sum, l) => sum + Number(l.amount ?? 0), 0),
     );
 
+    // Line-item names resolved live from the catalog (order_items stores no snapshot name on
+    // this platform — the same resolution the customer views use).
+    const resolvedItems = [];
+    for (const i of items) {
+      const plan = i.plan_id ? await store.table('catalog_product_plans').findById(i.plan_id) : null;
+      const product = plan?.product_id ? await store.table('catalog_products').findById(plan.product_id) : null;
+      resolvedItems.push({
+        id: i.id,
+        productName: product?.name ?? i.description ?? null,
+        planName: plan?.name ?? i.description ?? null,
+        billingPeriod: i.billing_cycle,
+        quantity: i.quantity,
+        unitPriceAmount: i.unit_price,
+        lineTotalAmount: i.line_total,
+        currency: invoice.currency,
+      });
+    }
+
     ctx.json({
       invoice: {
         ...invoiceSummaryDto(invoice, order),
@@ -334,16 +374,7 @@ function register(router, deps) {
         userId: invoice.user_id,
         userEmail: customer?.email ?? null,
         userFullName: customer?.full_name ?? null,
-        items: items.map((i) => ({
-          id: i.id,
-          productName: i.description ?? null,
-          planName: i.description ?? null,
-          billingPeriod: i.billing_cycle,
-          quantity: i.quantity,
-          unitPriceAmount: i.unit_price,
-          lineTotalAmount: i.line_total,
-          currency: invoice.currency,
-        })),
+        items: resolvedItems,
         ledger: ledger.map((l) => ({
           id: l.id, entryType: l.entry_type, amount: l.amount, currency: l.currency,
           description: l.description, createdAt: l.created_at,

@@ -85,6 +85,13 @@ test('admin billing screens: endpoint sequence and response contract', async (t)
     for (const key of ['charges', 'payments', 'refunds', 'credits', 'outstanding', 'entries', 'otherCurrencies', 'note']) {
       assert.ok(key in recon.data, `money position reads ${key}`);
     }
+    // Phase 5G: the invariant health report rides alongside the untouched money-position keys.
+    assert.ok('report' in recon.data, 'money position carries the reconciliation report');
+    assert.strictEqual(recon.data.report.status, 'healthy');
+    assert.strictEqual(recon.data.report.summary.totalViolations, 0);
+    for (const key of ['B1_paymentCurrencyMatch', 'B2_paymentUserMatch', 'B3_ledgerInvoiceMatch', 'B4_paymentTotalCap', 'B5_orderInvoiceParity', 'R1_refundTotalCap']) {
+      assert.strictEqual(recon.data.report.invariantChecks[key], true, `invariant ${key} holds`);
+    }
 
     // -- ledger (AdminLedgerPage) --
     const ledger = await jsonFetch(base, { method: 'GET', path: '/api/v1/admin/billing/ledger' }, admin);
@@ -226,7 +233,7 @@ test('admin billing screens: endpoint sequence and response contract', async (t)
     assert.strictEqual(denied.status, 403);
 
     // -- pin the screens + client to this contract --
-    for (const key of ['charges', 'outstanding', 'otherCurrencies']) {
+    for (const key of ['charges', 'outstanding', 'otherCurrencies', 'invariantChecks', 'report', 'violations']) {
       assert.ok(BILLING_SRC.includes(key), `AdminBillingPage renders response key '${key}'`);
     }
     assert.ok(BILLING_SRC.includes('inv-search') && BILLING_SRC.includes('search'), 'AdminBillingPage carries the search bar');

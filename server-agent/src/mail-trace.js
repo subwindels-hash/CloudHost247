@@ -18,6 +18,17 @@
  */
 import { execFile as nodeExecFile } from 'node:child_process';
 import { open, stat } from 'node:fs/promises';
+import { promisify } from 'node:util';
+
+/**
+ * The real execFile is callback-based: without a callback it returns a ChildProcess, and
+ * `await`ing that yields the process object — `String(stdout)` is then literally
+ * "[object Object]". readQueue's default must therefore be the promisified form, whose
+ * shape ({ stdout, stderr }) is also what the tests' fake execFile returns. (Defect found
+ * 2026-12-22: production queue listings returned "[object Object]" while the fake-based
+ * tests passed, because the fake already had the promisified shape.)
+ */
+const execFileAsync = promisify(nodeExecFile);
 
 /** Where Exim keeps its message log on a cPanel host and on a distribution package. */
 export const DEFAULT_MAINLOG_PATHS = ['/var/log/exim_mainlog', '/var/log/exim/mainlog'];
@@ -93,7 +104,7 @@ export async function readLogSlice({ path, offset = 0, maxBytes = 2 * 1024 * 102
  * `exim -bp` prints the queue. There is no flag here for `-Mrm`, `-Mf`, `-Mg`, `-qff` or anything
  * else that would change a message's fate, and the command is invoked without a shell.
  */
-export async function readQueue({ execFile = nodeExecFile, timeoutMs = 15_000 } = {}) {
+export async function readQueue({ execFile = execFileAsync, timeoutMs = 15_000 } = {}) {
   try {
     const { stdout } = await execFile('exim', ['-bp'], { timeout: timeoutMs, maxBuffer: MAX_QUEUE_BYTES });
     return { available: true, output: String(stdout ?? ''), note: null };

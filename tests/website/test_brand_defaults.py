@@ -42,7 +42,12 @@ def php_defaults(path: Path, opener: str) -> dict[str, str]:
     """The `'key' => 'value'` pairs of one PHP array literal, by its opening text."""
     text = path.read_text(encoding='utf-8')
     start = text.index(opener)
-    end = text.index(');', start)
+    # Anchor the end on the array's own closing line, not the first `);` byte sequence:
+    # comments inside the literal can contain `);` (ThemeRepository's live-chat comment
+    # does), which would silently truncate the slice and lose every key after it.
+    close = re.search(r'\n\s*\);', text[start:])
+    assert close is not None, f'{path}: defaults array never closes'
+    end = start + close.start()
     return {
         key: value
         for key, value in re.findall(r"'([\w-]+)'\s*=>\s*'([^']*)'", text[start:end])

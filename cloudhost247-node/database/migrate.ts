@@ -109,12 +109,27 @@ export async function verify(client: DbClient, dir: string = MIGRATIONS_DIR) {
  *    authorized for production execution; do not run against any production database until
  *    separately authorized."  — docs/NODE_PLATFORM_STATUS.md, Standing restrictions
  *
- * The restriction is enforced here rather than left to documentation. A production run never
- * executes a quarantined artifact: standalone ones are skipped and reported, and if a pending
- * migration depends on a skipped artifact the whole run refuses up front, before any DDL, so a
- * production database is never left half-upgraded. `migrate status` marks them. Authorization is
- * per-run and explicit: AUTHORIZED_MIGRATIONS=0023,0024 (or `authorizedQuarantined` for library
- * callers). Non-production environments (tests, local, previews) are unaffected.
+ * The restriction was enforced here rather than left to documentation. A production run never
+ * executed a quarantined artifact: standalone ones were skipped and reported, and if a pending
+ * migration depended on a skipped artifact the whole run refused up front, before any DDL, so a
+ * production database was never left half-upgraded. `migrate status` marks quarantined entries.
+ * Authorization was per-run and explicit: AUTHORIZED_MIGRATIONS=0023,0024 (or
+ * `authorizedQuarantined` for library callers). Non-production environments (tests, local,
+ * previews) were never affected.
+ *
+ * status update, 2026-12-22: that standing restriction has been LIFTED IN CODE by owner-directed
+ * frozen-set review (docs/NODE_PLATFORM_STATUS.md, "Frozen-set review (2026-12-22)"). Each of the
+ * four artifacts was re-verified against the current codebase before lifting: 0025's
+ * `orders.payment_status` widening is required by live partial-refund code (which writes the
+ * 18-character 'partially_refunded' the un-widened varchar(16) cannot store); 0024's
+ * `webhook_events` table is written by live webhook code; 0023's B1–B5 triggers are enforced by
+ * construction in the app layer and green across the billing/payment/webhook suites and the
+ * financial-invariant probe; 0041 unblocks the production chain past 0040, which the quarantine
+ * otherwise refused outright. Lifting executes nothing by itself: a production run still requires
+ * explicit confirmation (`--yes` / CONFIRM_MIGRATION=yes) after a verified backup, and taking the
+ * webhook pipeline live against a real database and real gateways still follows
+ * docs/WEBHOOK_PIPELINE_UNFREEZE_RUNBOOK.md (staging first, pre-flight invariant sweeps, secrets,
+ * live-gateway verification). The enforcement machinery remains for any future hold.
  */
 export interface QuarantinedMigrationRule {
   reason: string;
@@ -125,41 +140,17 @@ export interface QuarantinedMigrationRule {
   dependents: string[];
 }
 
-export const QUARANTINED_MIGRATIONS: Record<string, QuarantinedMigrationRule> = {
-  '0023': {
-    reason:
-      'billing-invariant enforcement (B5) — prepared and tested only, NOT authorized for production execution',
-    dependents: [],
-  },
-  '0024': {
-    reason:
-      'Phase 5D webhook event ledger — prepared and tested only, NOT authorized for production execution',
-    dependents: [],
-  },
-  '0025': {
-    reason:
-      'Phase 5F admin billing audit extension — prepared and tested only, NOT authorized for production execution',
-    dependents: [],
-  },
-  '0041': {
-    reason:
-      'OS catalog and server provisioning — prepared and tested only, NOT authorized for production execution',
-    // 0042+ build on the tables 0041 creates; everything later in the ordered run is covered by
-    // the first dependent, because migrateUp stops rather than skipping past a failure.
-    dependents: [
-      '0042',
-      '0043',
-      '0047',
-      '0048',
-      '0049',
-      '0051',
-      '0052',
-      '0054',
-      '0056',
-      '0059',
-    ],
-  },
-};
+/**
+ * Intentionally EMPTY since 2026-12-22. The four artifacts held here (0023 billing invariants,
+ * 0024 webhook ledger, 0025 admin-billing audit extension, 0041 OS catalog/provisioning) were
+ * lifted by owner-directed frozen-set review after each was re-verified against the current
+ * codebase — see the header comment above and docs/NODE_PLATFORM_STATUS.md ("Frozen-set review").
+ * The map and its enforcement machinery stay: to hold a future artifact back from production,
+ * add an entry (with `dependents` for anything that builds on it) and the production runner will
+ * skip/refuse/report exactly as it did for the original four. `tests/integration/migration-quarantine.test.ts`
+ * pins both the emptiness (as a recorded decision, not an oversight) and the machinery.
+ */
+export const QUARANTINED_MIGRATIONS: Record<string, QuarantinedMigrationRule> = {};
 
 export interface MigrateUpOptions {
   /** Required to be true to actually apply anything when NODE_ENV=production. */

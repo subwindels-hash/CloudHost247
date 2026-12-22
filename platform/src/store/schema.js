@@ -449,6 +449,36 @@ const TABLES = {
     ],
   },
 
+  sms_verification_sessions: {
+    // Staff-operated HeroSMS verification sessions (src/domains/admin-sms.js): one row per
+    // purchased number. The provider activation id is the external key; prices are the
+    // provider's USD figures at the ledger's two-decimal precision.
+    columns: {
+      id: pk(),
+      provider: text({ required: true, default: 'herosms' }),
+      activation_id: text({ required: true }),
+      service: text({ required: true }),
+      country: int({ required: true }),
+      operator: text({ nullable: true }),
+      phone: text({ required: true }),
+      price: num({ nullable: true }),
+      max_price: num({ nullable: true }),
+      status: text({ default: 'pending' }), // 'pending' | 'code_received' | 'finished' | 'cancelled' | 'failed'
+      otp_code: text({ nullable: true }),
+      otp_text: text({ nullable: true }),
+      otp_from: text({ nullable: true }),
+      otp_received_at: text({ nullable: true }),
+      cancel_reason: text({ nullable: true }),
+      started_by: uuid({ required: true }),
+      created_at: ts(),
+      updated_at: ts(),
+    },
+    indexes: [
+      { name: 'sms_sessions_activation_idx', columns: ['activation_id'] },
+      { name: 'sms_sessions_status_idx', columns: ['status'] },
+    ],
+  },
+
   webhook_events: {
     columns: {
       id: pk(),
@@ -2139,6 +2169,51 @@ const TABLES = {
       created_at: ts(),
     },
     indexes: [{ name: 'ai_registry_slug_key', columns: ['slug'], unique: true }],
+  },
+
+  // -------------------------------------------------------------------------
+  // AI agent tasks — the durable lifecycle the customer assistant works tasks
+  // through (Phase 2). Concise summaries and status events only: no private
+  // reasoning, no secrets, nothing here is a transcript.
+  // -------------------------------------------------------------------------
+  ai_agent_tasks: {
+    columns: {
+      id: pk(),
+      user_id: uuid({ required: true }),
+      agent_slug: text({ required: true }),
+      status: text({ default: 'UNDERSTANDING' }),
+      title: text({ nullable: true }),
+      summary: text({ nullable: true }),
+      intent: text({ nullable: true }),
+      idempotency_key: text({ nullable: true }),
+      context: jsonb({ default: {} }),
+      approval_expires_at: { type: 'timestamptz', nullable: true },
+      approved_at: { type: 'timestamptz', nullable: true },
+      outcome: text({ nullable: true }),
+      failure_reason: text({ nullable: true }),
+      created_at: ts(),
+      updated_at: ts(),
+    },
+    indexes: [
+      { name: 'ai_agent_tasks_user_idx', columns: ['user_id'] },
+      { name: 'ai_agent_tasks_idem_key', columns: ['user_id', 'idempotency_key'], unique: true, sparse: true },
+    ],
+  },
+
+  ai_agent_task_events: {
+    columns: {
+      id: pk(),
+      task_id: uuid({ required: true }),
+      user_id: uuid({ required: true }),
+      actor: text({ default: 'customer' }),  // 'customer' | 'system' | 'admin'
+      type: text({ required: true }),
+      summary: text({ nullable: true }),
+      metadata: jsonb({ default: {} }),
+      created_at: ts(),
+    },
+    indexes: [
+      { name: 'ai_agent_task_events_task_idx', columns: ['task_id'] },
+    ],
   },
 
   // -------------------------------------------------------------------------

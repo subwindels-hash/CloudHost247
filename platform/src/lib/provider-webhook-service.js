@@ -46,8 +46,12 @@ const TERMINAL_STATUSES = new Set(['ignored', 'failed', 'rejected']);
  */
 const minorUnits = (amount) => Math.round(Number(amount ?? 0));
 
-// The precision refusal now lives in `checkInvariants`, where it can name the currency and the
-// exact number that would have been stored.
+// The precision refusal lives in `checkInvariants`, where it can name the currency and the exact
+// number that would have been stored. Quote-based crypto payments (Blockonomics,
+// `metadata.crypto`) are the one exception: they are checked against their recorded integer-
+// satoshi quote by `checkCryptoQuoteInvariants` below, because no crypto decimal is ever written
+// to a money column for them — the payment row stays fiat-denominated and the quote is integers
+// in JSON metadata.
 
 function isDuplicateError(err) {
   return err instanceof ConflictError || err?.statusCode === 409 || err?.code === '23505';
@@ -123,12 +127,81 @@ async function findPayment(store, event) {
 }
 
 /**
+ * Invariants for a quote-based crypto payment (Blockonomics). The event's minor units are
+ * satoshis; the payment's are fiat cents — comparing those two numbers directly (the fiat path's
+ * first check) would be comparing units, not money. Instead: the event currency must be the quoted
+ * currency, the received satoshis must cover the recorded quote (underpayment is refused by name —
+ * full settlement or staff on the manual gateway, never a proportional credit), and the fiat side
+ * must agree exactly as it does for every other gateway (payment currency/amount against the
+ * invoice total, owner, and parent order). An overpayment settles the invoice in full; the excess
+ * stays recorded on the event envelope (`amount_cents`) and is never credited above the invoice.
+ */
+async function checkCryptoQuoteInvariants(store, payment, event, quote) {
+  if (event.currency !== quote.currency) {
+    return {
+      ok: false,
+      reason: `Webhook currency ${event.currency} violates the quoted payment currency ${quote.currency}`,
+    };
+  }
+
+  const receivedMinor = minorUnits(event.amountCents);
+  if (receivedMinor < quote.expected_minor) {
+    return {
+      ok: false,
+      reason: `Underpayment: received ${receivedMinor} ${quote.currency} minor units, but the recorded quote for this payment requires ${quote.expected_minor} (fiat amount at the quoted rate, recorded ${quote.quoted_at ?? 'at initiation'}). This platform settles in full or not at all — the delivery is recorded for audit, and the customer settles the balance through a new quote or the staff-confirmed manual gateway`,
+    };
+  }
+
+  if (!payment.invoice_id) return { ok: true };
+
+  const invoice = await store.table('invoices').findById(payment.invoice_id);
+  if (!invoice) return { ok: false, reason: `Invoice not found for payment ${payment.id}` };
+
+  if (payment.currency !== invoice.currency) {
+    return {
+      ok: false,
+      reason: `Payment currency ${payment.currency} violates invoice currency ${invoice.currency}`,
+    };
+  }
+  if (payment.user_id !== invoice.user_id) {
+    return { ok: false, reason: `Payment owner does not match invoice owner for payment ${payment.id}` };
+  }
+  if (toMinorUnits(payment.amount, payment.currency) !== toMinorUnits(invoice.total, invoice.currency)) {
+    return {
+      ok: false,
+      reason: `Pending payment amount ${toMinorUnits(payment.amount, payment.currency)} does not match invoice total ${toMinorUnits(invoice.total, invoice.currency)} (minor units of ${invoice.currency}); a ${quote.currency} checkout settles an invoice in full or not at all`,
+    };
+  }
+
+  if (invoice.order_id) {
+    const order = await store.table('orders').findById(invoice.order_id);
+    if (!order) return { ok: false, reason: `Order not found for invoice ${invoice.id}` };
+    if (
+      invoice.user_id !== order.user_id
+      || invoice.currency !== order.currency
+      || Number(invoice.total) !== Number(order.total)
+    ) {
+      return { ok: false, reason: `Invoice ${invoice.id} does not agree with its parent order` };
+    }
+  }
+
+  return { ok: true };
+}
+
+/**
  * Zero-trust invariant checks. Any violation is a refusal with the reason recorded, never a
  * "best effort" settlement: the provider's claim about who paid, in what currency and how much is
  * not trusted just because the signature was valid.
  */
 async function checkInvariants(store, payment, event) {
   if (payment.status === 'succeeded') return { ok: true };
+
+  // Quote-based crypto settlement: checked against the recorded quote, never against a
+  // NUMERIC(16,2) column — see checkCryptoQuoteInvariants.
+  const quote = payment.metadata?.crypto;
+  if (quote && Number.isInteger(quote.expected_minor) && typeof quote.currency === 'string') {
+    return checkCryptoQuoteInvariants(store, payment, event, quote);
+  }
 
   // The ledger cannot hold this currency at all. Money columns are NUMERIC(16,2) and the JSON
   // backend rounds numeric writes to match, so a Bitcoin amount would be stored as 0 — the payment

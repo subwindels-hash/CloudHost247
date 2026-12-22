@@ -1,4 +1,8 @@
 # SHA-256 inventory of vendor-derived components after the CloudHost247 rebrand
+# Updated 2026-12-22: templates/cloudhost247_legacy/cloudhost247_legacy_includes/livechatoptions.tpl
+# is a first-party include added 2026-11-25 (PR #152, built-in live chat). Its hash was recorded
+# mid-edit and never re-cut, so the baseline gate has been red on this one file since. Content
+# re-verified 2026-12-22 (the intended first-party include, unchanged since PR #152); hash re-cut.
 # Updated 2026-11-10: global brand positioning. templates/cloudhost247_legacy/fairusagepolicy.tpl
 # now says the Fair Usage Policy applies "worldwide" instead of "across Nigeria and globally"
 # (same scope, one phrase), matching the first-party rendering and the shared legal text.
@@ -696,7 +700,7 @@ e2433e69f08cbe1e0eff3ab58297bb2688827fcb1ae0f2f07096be21495758e4  templates/clou
 c66c00dbd09d1da1c9962f1063594f4bcb06163f44492c08cbc7c29c0d81b3bb  templates/cloudhost247_legacy/homepage.tpl
 31d83a7a2c2400e1cf393484f951ff7c9fcb2a26ebc46bfd1aca3f3d784ef2a9  templates/cloudhost247_legacy/cloudhost247_legacy.tpl
 792ae1f26233ad04aa247627306b9ad43c2992338fc945a94bf8a40d77f97c35  templates/cloudhost247_legacy/cloudhost247_legacy_includes/cookie-offers.tpl
-fe04ea1a63689261e78eef3ec01b5383344d52626747444233f4a12e90cf5a59  templates/cloudhost247_legacy/cloudhost247_legacy_includes/livechatoptions.tpl
+77fbb3bab945019274221651ff32abda5d5657761df5dbfc032dd44e72020d0c  templates/cloudhost247_legacy/cloudhost247_legacy_includes/livechatoptions.tpl
 b88cc0b8e6608ee4d4f58b129fbb098f9150413defeb745a0b989baa8304ebc2  templates/cloudhost247_legacy/cloudhost247_legacy_includes/login-register-logout-psw-view.tpl
 02d221c27369c06bce1cb2eebb84d4a096eb9d084012764a5d81209feb34b130  templates/cloudhost247_legacy/cloudhost247_legacy_includes/mega-menu-hover-setting.tpl
 c5d3eecad892640d629ecbfdbe488ae6b50ae9f6091c87a749f873515dfdc63a  templates/cloudhost247_legacy/cloudhost247_legacy_includes/mobile-menu.tpl

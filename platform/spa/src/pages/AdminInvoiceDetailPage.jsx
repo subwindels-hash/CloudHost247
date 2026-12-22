@@ -139,6 +139,7 @@ export default function AdminInvoiceDetailPage() {
                   <thead>
                     <tr>
                       <th scope="col">Product</th>
+                      <th scope="col">Plan</th>
                       <th scope="col">Period</th>
                       <th scope="col">Qty</th>
                       <th scope="col">Unit</th>
@@ -149,6 +150,7 @@ export default function AdminInvoiceDetailPage() {
                     {invoice.items.map((item) => (
                       <tr key={item.id}>
                         <td>{item.productName ?? '—'}</td>
+                        <td>{item.planName ?? '—'}</td>
                         <td>{item.billingPeriod ?? '—'}</td>
                         <td>{item.quantity}</td>
                         <td>{formatMoney(item.unitPriceAmount, item.currency)}</td>

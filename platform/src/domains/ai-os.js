@@ -20,7 +20,10 @@ const { v } = require('../core/validate');
 const { NotFoundError } = require('../core/errors');
 const { uuidv7 } = require('../lib/ids');
 const { authenticate, asAdmin, asStaff } = require('../lib/auth');
-const { resolveAdminCommand, resolveCustomerMessage } = require('../lib/ai-copilot');
+const {
+  resolveAdminCommand, resolveCustomerMessage, SURFACE_AGENTS, isAgentSurfaceEnabled, ADMIN_SUPPORTED, CUSTOMER_SUPPORTED,
+} = require('../lib/ai-copilot');
+const { rateLimit, userOrIp } = require('../core/ratelimit');
 
 const name = 'ai-os';
 
@@ -38,6 +41,11 @@ function publicEntity(row) {
 
 function register(router, deps) {
   const { store } = deps;
+  // AI surfaces are authenticated but conversational: the auth bucket (per user where signed
+  // in, per IP otherwise) bounds runaway loops without touching the global budget.
+  const aiLimit = rateLimit({
+    limiter: deps.authLimiter, max: deps.config.RATE_LIMIT_AUTH_MAX, keyGenerator: userOrIp, name: 'ai',
+  });
 
   // ---- admin: overview / observability ------------------------------------
   router.get(`${ADMIN}/overview`, async (ctx) => {
@@ -76,7 +84,9 @@ function register(router, deps) {
   });
 
   router.post(`${ADMIN}/agents/:id/enabled`, async (ctx) => {
-    await asStaff(ctx, deps);
+    // Agent switches are control-plane authority (admin+, never plain staff): a kill switch
+    // anyone on support can flip is not a kill switch the duty admin can rely on.
+    await asAdmin(ctx, deps);
     const row = await store.table('ai_registry').findById(ctx.params.id);
     if (!row || row.kind !== 'agent') throw new NotFoundError('Agent not found');
     const body = await ctx.validate(v.object({ enabled: v.boolean() }));
@@ -268,6 +278,19 @@ function register(router, deps) {
   router.post(`${ADMIN}/copilot`, async (ctx) => {
     const auth = await asStaff(ctx, deps);
     const body = await ctx.validate(v.object({ prompt: v.string().trim().min(1).max(4000) }));
+    aiLimit(ctx);
+
+    if (!(await isAgentSurfaceEnabled(store, SURFACE_AGENTS.adminCopilot))) {
+      const eventId = uuidv7();
+      await store.table('ai_registry').insert({
+        id: eventId, slug: `copilot-${eventId}`, name: 'Copilot: admin.copilot_unavailable', kind: 'event', status: 'unavailable',
+        metadata: { intent: 'admin.copilot_unavailable', confidence: 'none', actorId: auth.id ?? null, evidence: [] },
+      });
+      return ctx.json({
+        reply: 'The Admin Copilot is temporarily unavailable (disabled by an administrator). Operations continue through the admin console.',
+        intent: 'admin.copilot_unavailable', confidence: 'none', supported: [...ADMIN_SUPPORTED], evidence: [], eventId,
+      });
+    }
 
     const result = await resolveAdminCommand(store, body.prompt);
     // The slug is derived from the row id, not a timestamp: two answers in the same millisecond must
@@ -309,6 +332,20 @@ function register(router, deps) {
   router.post(`${CUSTOMER}/assistant`, async (ctx) => {
     const auth = await authenticate(ctx, deps);
     const body = await ctx.validate(v.object({ message: v.string().trim().min(1).max(4000) }));
+
+    aiLimit(ctx);
+
+    if (!(await isAgentSurfaceEnabled(store, SURFACE_AGENTS.customerAssistant))) {
+      const eventId = uuidv7();
+      await store.table('ai_registry').insert({
+        id: eventId, slug: `assistant-${eventId}`, name: 'Assistant: customer.assistant_unavailable', kind: 'event', status: 'unavailable',
+        metadata: { userId: auth.id, intent: 'customer.assistant_unavailable', confidence: 'none', evidence: [] },
+      });
+      return ctx.json({
+        reply: 'The AI assistant is temporarily unavailable. Your account data is unaffected — please use Support in your dashboard and the team will help directly.',
+        intent: 'customer.assistant_unavailable', confidence: 'none', supported: [...CUSTOMER_SUPPORTED],
+      });
+    }
 
     const result = await resolveCustomerMessage(store, { userId: auth.id, message: body.message });
     const eventId = uuidv7();

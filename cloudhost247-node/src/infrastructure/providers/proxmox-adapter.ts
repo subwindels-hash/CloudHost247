@@ -438,6 +438,13 @@ export class ProxmoxProviderAdapter implements InfrastructureProviderAdapter {
     return this.toServer(ref, { status: 'running', name }, await this.resolveIp(ref), template);
   }
 
+  // Rescue refused — re-verified 2026-12-22. The PVE API has no rescue operation: its only
+  // documented recovery path is manual (attach an operator-supplied ISO as cdrom, set boot
+  // order to it, start, repair, then restore), which needs an ISO artifact and console
+  // credentials this adapter cannot supply or invent. Unlike Vultr's documented public-ISO
+  // attach/detach, there is no provider rescue system to return a session for, and LXC
+  // guests cannot boot an ISO at all. Refused non-retryably rather than assembled from
+  // config primitives with fabricated session semantics. See docs/SERVER_PROVISIONING.md.
   async enableRescue(): Promise<never> { return unsupportedRescue('proxmox'); }
   async disableRescue(): Promise<never> { return unsupportedRescue('proxmox'); }
 

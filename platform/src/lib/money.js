@@ -12,8 +12,11 @@
  *   2. **What this ledger can hold.** Money columns are `NUMERIC(16,2)`, and the JSON backend
  *      mirrors that by rounding every `numeric` write to two decimals. That is not an oversight to
  *      paper over here: it is the reason a currency with more precision than two decimals cannot be
- *      *credited* in this build, and callers that would otherwise store `0.00042` as `0` ask
- *      `exceedsLedgerPrecision()` first and refuse by name instead of crediting nothing.
+ *      *credited as a decimal* in this build, and callers that would otherwise store `0.00042` as
+ *      `0` ask `exceedsLedgerPrecision()` first and refuse by name instead of crediting nothing.
+ *      Quote-based crypto settlement (`src/lib/gateways/blockonomics.js`) is the one path that
+ *      never needs to: the payment stays fiat-denominated and the satoshi quote lives as integers
+ *      in JSON metadata, which no money column ever rounds.
  *
  * `× 100` behaviour is unchanged for every currency the platform has ever settled (the fiat gateway
  * suites pin that).

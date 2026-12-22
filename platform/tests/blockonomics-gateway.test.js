@@ -7,11 +7,15 @@
  * use, an address that must be one the platform issued, and a payment that does not move on an
  * unconfirmed transaction.
  *
- * The suite also pins the boundary the port runs into, because it is the honest half of the answer:
- * the platform's money columns hold two decimals (`NUMERIC(16,2)`, mirrored by the JSON backend), so
- * a Bitcoin amount can be *verified and recorded* but not *credited* — it would be stored as 0 while
- * the payment was marked succeeded. Every case below asserts the refusal names that reason and that
- * no money moved, rather than pretending a conversion happened.
+ * The suite also pins the precision boundary. The platform's money columns hold two decimals
+ * (`NUMERIC(16,2)`, mirrored by the JSON backend), so a Bitcoin amount can never be *credited as a
+ * decimal* — it would be stored as 0 while the payment was marked succeeded. Settlement therefore
+ * runs on a recorded integer-satoshi quote against a fiat-denominated payment (the gateway module's
+ * header is the design record): the quote tests below pin the integer math, the issued-address
+ * calls, and a full callback-to-ledger settlement — while a BTC payment with NO recorded quote
+ * still hits the named precision refusal, asserted exactly as before. Provider HTTP is stubbed at
+ * `globalThis.fetch` (the unit under test resolves it per call); loopback test traffic delegates to
+ * the real fetch.
  */
 'use strict';
 
@@ -48,7 +52,32 @@ async function customer(base, app, email) {
   return app.store.table('users').findOne({ email });
 }
 
-/** A USD invoice with a pending crypto payment against it — what the plugin's checkout would create. */
+const API_KEY = 'blockonomics-api-key-for-tests-0001';
+const ISSUED_ADDRESS = 'bc1qissuedaddress111111111111111111111111';
+
+/** Routes Blockonomics API calls to a fake provider; loopback traffic still uses the real fetch. */
+function stubBlockonomicsApi(t, { price = 50000, address = ISSUED_ADDRESS, calls = [] } = {}) {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const target = String(url);
+    if (target.includes('blockonomics.co/api/price')) {
+      calls.push({ kind: 'price', url: target, init });
+      return new Response(JSON.stringify({ price }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    if (target.includes('blockonomics.co/api/new_address')) {
+      calls.push({ kind: 'new_address', url: target, init });
+      return new Response(JSON.stringify({ address, response_code: 200 }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    return realFetch(url, init);
+  };
+  t.after(() => {
+    globalThis.fetch = realFetch;
+  });
+  return calls;
+}
+
+/** A USD invoice with a pending legacy BTC-denominated payment — the shape the precision refusal exists for. */
+
 async function seedInvoiceWithCryptoPayment(app, { userId, currency = 'USD', total = 25, reference = ADDRESS }) {
   const invoice = await app.store.table('invoices').insert({
     id: uuidv7(), user_id: userId, number: `INV-BTC-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
@@ -309,4 +338,210 @@ test('the admin reconciliation reports each currency separately and never folds 
   assert.strictEqual(res.data.otherCurrencies.BTC.charges, 0, 'and it is still kept out of the dollar figures');
   assert.strictEqual(res.data.otherCurrencies.BTC.entries, 1);
   assert.match(res.data.note, /never added into these figures/);
+});
+
+// ============================================================================ quote + issuance (2026-12-22)
+
+test('the satoshi quote is integer-exact and rounds up', () => {
+  // $25.00 at $50,000/BTC → 2500 × 1e8 / 5,000,000 = 50,000 satoshis exactly.
+  assert.strictEqual(gateway.quoteExpectedMinor(2500, 5_000_000), 50000);
+  // 1 cent at $100/BTC → exactly 10,000 satoshis.
+  assert.strictEqual(gateway.quoteExpectedMinor(1, 10_000), 10000);
+  // 1 cent at $3/BTC → 333333.33… → 333334: up, never down, so the quote always covers the invoice.
+  assert.strictEqual(gateway.quoteExpectedMinor(1, 300), 333334);
+  assert.throws(() => gateway.quoteExpectedMinor(100, 0), /non-positive/);
+});
+
+test('checkout preparation prices first, then issues an address bound to the callback secret', async () => {
+  const seen = [];
+  const fakeFetch = async (url, init) => {
+    seen.push({ url: String(url), init });
+    if (String(url).includes('/api/price')) {
+      return new Response(JSON.stringify({ price: 67234.56 }), { status: 200 });
+    }
+    return new Response(JSON.stringify({ address: ISSUED_ADDRESS }), { status: 200 });
+  };
+  const config = { BLOCKONOMICS_CALLBACK_SECRET: CALLBACK_SECRET, BLOCKONOMICS_API_KEY: API_KEY };
+  assert.strictEqual(gateway.isInitiationConfigured(config), true);
+  assert.strictEqual(gateway.isInitiationConfigured({ BLOCKONOMICS_CALLBACK_SECRET: CALLBACK_SECRET }), false);
+  assert.strictEqual(gateway.isInitiationConfigured({ BLOCKONOMICS_API_KEY: API_KEY }), false);
+
+  const quote = await gateway.createCheckoutQuote(config, { fiatCurrency: 'USD', fiatAmount: 25, fetchImpl: fakeFetch });
+  assert.strictEqual(quote.rateMinorPerBtc, 6723456, 'the float price becomes integer minor units per BTC');
+  assert.strictEqual(quote.expectedMinor, Math.ceil((2500 * 1e8) / 6723456));
+  assert.strictEqual(quote.address, ISSUED_ADDRESS);
+  assert.strictEqual(quote.crypto.currency, 'BTC');
+  assert.strictEqual(quote.crypto.expected_minor, quote.expectedMinor);
+  assert.strictEqual(quote.crypto.rate_minor_per_btc, 6723456);
+  assert.strictEqual(quote.crypto.fiat_currency, 'USD');
+  assert.ok(quote.crypto.quoted_at);
+
+  assert.strictEqual(seen.length, 2);
+  assert.match(seen[0].url, /\/api\/price\?currency=USD/, 'price is fetched first');
+  assert.strictEqual(seen[1].init.method, 'POST');
+  assert.strictEqual(seen[1].init.headers.Authorization, `Bearer ${API_KEY}`);
+  assert.ok(seen[1].url.includes(`match_callback=${CALLBACK_SECRET}`), 'the issued address is bound to our callback secret');
+
+  // Failure modes are named, never a half-checkout.
+  const unauthorized = async () => new Response(JSON.stringify({ message: 'bad key' }), { status: 401 });
+  await assert.rejects(
+    gateway.createCheckoutQuote(config, { fiatCurrency: 'USD', fiatAmount: 25, fetchImpl: unauthorized }),
+    /HTTP 401/,
+  );
+  const noPrice = async () => new Response(JSON.stringify({ price: 0 }), { status: 200 });
+  await assert.rejects(
+    gateway.fetchRateMinorPerBtc(config, 'USD', { fetchImpl: noPrice }),
+    /no usable USD price/,
+  );
+  await assert.rejects(
+    gateway.createCheckoutQuote({ BLOCKONOMICS_CALLBACK_SECRET: CALLBACK_SECRET }, { fiatCurrency: 'USD', fiatAmount: 25, fetchImpl: fakeFetch }),
+    /BLOCKONOMICS_API_KEY is unset/,
+  );
+});
+
+test('a quoted Bitcoin checkout settles in full on a confirmed callback — and only once', async (t) => {
+  const calls = stubBlockonomicsApi(t, { price: 50000 });
+  const { base, app, close } = await startServer({
+    JWT_SECRET, BLOCKONOMICS_CALLBACK_SECRET: CALLBACK_SECRET, BLOCKONOMICS_API_KEY: API_KEY,
+  });
+  t.after(() => close());
+
+  await register(base, 'btc-quote@example.com', 'SuperSecret123!');
+  const user = await app.store.table('users').findOne({ email: 'btc-quote@example.com' });
+  const login = await jsonFetch(base, { path: '/api/v1/auth/login', method: 'POST', body: { email: 'btc-quote@example.com', password: 'SuperSecret123!' } });
+  const token = login.data.accessToken;
+  const invoice = await app.store.table('invoices').insert({
+    id: uuidv7(), user_id: user.id, number: 'INV-BTC-QUOTE-1', currency: 'USD',
+    subtotal: 25, tax_total: 0, discount_total: 0, total: 25, amount_paid: 0,
+    status: 'unpaid', issued_at: new Date().toISOString(),
+  });
+
+  const initiated = await jsonFetch(base, {
+    path: '/api/v1/payments', method: 'POST', body: { invoiceId: invoice.id, gateway: 'blockonomics' },
+  }, token);
+  assert.strictEqual(initiated.status, 201, JSON.stringify(initiated.data));
+  assert.strictEqual(initiated.data.address, ISSUED_ADDRESS);
+  assert.strictEqual(initiated.data.expectedSatoshis, 50000);
+  assert.strictEqual(initiated.data.cryptoCurrency, 'BTC');
+  assert.strictEqual(initiated.data.fiatAmount, 25);
+  assert.strictEqual(initiated.data.rateMinorPerBtc, 5_000_000);
+
+  const payment = await app.store.table('payments').findById(initiated.data.paymentId);
+  assert.strictEqual(payment.currency, 'USD', 'the payment row stays fiat-denominated; no BTC decimal ever reaches a money column');
+  assert.strictEqual(payment.amount, 25);
+  assert.strictEqual(payment.gateway_reference, ISSUED_ADDRESS);
+  assert.strictEqual(payment.metadata.crypto.currency, 'BTC');
+  assert.strictEqual(payment.metadata.crypto.expected_minor, 50000);
+  assert.strictEqual(payment.metadata.crypto.rate_minor_per_btc, 5_000_000);
+  assert.strictEqual(payment.metadata.crypto.fiat_currency, 'USD');
+  assert.ok(payment.metadata.crypto.quoted_at);
+
+  const issue = calls.find((c) => c.kind === 'new_address');
+  assert.ok(issue, 'initiation issued an address with the provider');
+  assert.strictEqual(issue.init.method, 'POST');
+  assert.strictEqual(issue.init.headers.Authorization, `Bearer ${API_KEY}`);
+  assert.ok(issue.url.includes(`match_callback=${CALLBACK_SECRET}`));
+
+  const params = { addr: ISSUED_ADDRESS, txid: TXID, value: '50000' };
+  const unconfirmed = await delivery(base, { ...params, status: '1' });
+  assert.deepStrictEqual(await bodyOf(unconfirmed), { received: true, status: 'ignored', applied: false });
+  assert.strictEqual((await app.store.table('invoices').findById(invoice.id)).status, 'unpaid');
+
+  const confirmed = await delivery(base, { ...params, status: '2' });
+  assert.deepStrictEqual(await bodyOf(confirmed), { received: true, status: 'processed', applied: true });
+  const settledInvoice = await app.store.table('invoices').findById(invoice.id);
+  assert.strictEqual(settledInvoice.status, 'paid');
+  assert.strictEqual(Number(settledInvoice.amount_paid), 25);
+  assert.strictEqual((await app.store.table('payments').findById(payment.id)).status, 'succeeded');
+  const ledger = (await app.store.table('billing_ledger').find({ invoice_id: invoice.id })).rows;
+  assert.strictEqual(ledger.length, 1);
+  assert.strictEqual(Number(ledger[0].amount), 25);
+  assert.strictEqual(ledger[0].currency, 'USD', 'the ledger credit is the fiat invoice amount, never a rounded BTC decimal');
+
+  const replay = await delivery(base, { ...params, status: '2' });
+  assert.deepStrictEqual(await bodyOf(replay), { received: true, status: 'already_processed', applied: false });
+  assert.strictEqual(
+    (await app.store.table('billing_ledger').find({ invoice_id: invoice.id })).rows.length, 1,
+    'a re-delivery cannot double-credit a settled Bitcoin payment',
+  );
+});
+
+test('an underpaid Bitcoin delivery is refused by name; an overpayment settles the invoice in full and no more', async (t) => {
+  stubBlockonomicsApi(t, { price: 50000 });
+  const { base, app, close } = await startServer({
+    JWT_SECRET, BLOCKONOMICS_CALLBACK_SECRET: CALLBACK_SECRET, BLOCKONOMICS_API_KEY: API_KEY,
+  });
+  t.after(() => close());
+
+  await register(base, 'btc-underpay@example.com', 'SuperSecret123!');
+  const user = await app.store.table('users').findOne({ email: 'btc-underpay@example.com' });
+  const login = await jsonFetch(base, { path: '/api/v1/auth/login', method: 'POST', body: { email: 'btc-underpay@example.com', password: 'SuperSecret123!' } });
+  const token = login.data.accessToken;
+  const invoice = await app.store.table('invoices').insert({
+    id: uuidv7(), user_id: user.id, number: 'INV-BTC-QUOTE-2', currency: 'USD',
+    subtotal: 25, tax_total: 0, discount_total: 0, total: 25, amount_paid: 0,
+    status: 'unpaid', issued_at: new Date().toISOString(),
+  });
+
+  // Initiate through the invoice-scoped route this time (the other route is covered above).
+  const initiated = await jsonFetch(base, {
+    path: `/api/v1/invoices/${invoice.id}/payments`, method: 'POST', body: { gateway: 'blockonomics' },
+  }, token);
+  assert.strictEqual(initiated.status, 201, JSON.stringify(initiated.data));
+  assert.strictEqual(initiated.data.payment.providerReference, ISSUED_ADDRESS);
+  assert.strictEqual(initiated.data.payment.cryptoQuote.expected_minor, 50000);
+  const paymentId = initiated.data.payment.id;
+
+  const underpaid = await delivery(base, { addr: ISSUED_ADDRESS, txid: `${TXID}aa`, value: '49999', status: '2' });
+  const underpaidBody = await bodyOf(underpaid);
+  assert.strictEqual(underpaid.status, 400, JSON.stringify(underpaidBody));
+  assert.match(underpaidBody.message, /Underpayment: received 49999 BTC minor units/);
+  assert.match(underpaidBody.message, /requires 50000/);
+  assert.strictEqual((await app.store.table('invoices').findById(invoice.id)).status, 'unpaid');
+  assert.strictEqual((await app.store.table('payments').findById(paymentId)).status, 'pending');
+  assert.strictEqual(
+    (await app.store.table('webhook_events').findOne({ provider: 'blockonomics', event_id: `${ISSUED_ADDRESS}:${TXID}aa:2` })).status,
+    'rejected',
+  );
+  assert.strictEqual((await app.store.table('billing_ledger').find({ invoice_id: invoice.id })).rows.length, 0);
+
+  const overpaid = await delivery(base, { addr: ISSUED_ADDRESS, txid: `${TXID}bb`, value: '51000', status: '2' });
+  assert.deepStrictEqual(await bodyOf(overpaid), { received: true, status: 'processed', applied: true });
+  const settled = await app.store.table('invoices').findById(invoice.id);
+  assert.strictEqual(settled.status, 'paid');
+  assert.strictEqual(Number(settled.amount_paid), 25, 'the fiat credit is the invoice total — an overpayment is never credited above it');
+  const ledger = (await app.store.table('billing_ledger').find({ invoice_id: invoice.id })).rows;
+  assert.strictEqual(ledger.length, 1);
+  assert.strictEqual(Number(ledger[0].amount), 25);
+});
+
+test('without BLOCKONOMICS_API_KEY, Bitcoin checkout is refused by name before any payment row exists', async (t) => {
+  const { base, app, close } = await startServer({ JWT_SECRET, BLOCKONOMICS_CALLBACK_SECRET: CALLBACK_SECRET });
+  t.after(() => close());
+
+  await register(base, 'btc-unconfigured@example.com', 'SuperSecret123!');
+  const user = await app.store.table('users').findOne({ email: 'btc-unconfigured@example.com' });
+  const login = await jsonFetch(base, { path: '/api/v1/auth/login', method: 'POST', body: { email: 'btc-unconfigured@example.com', password: 'SuperSecret123!' } });
+  const token = login.data.accessToken;
+  const invoice = await app.store.table('invoices').insert({
+    id: uuidv7(), user_id: user.id, number: 'INV-BTC-QUOTE-3', currency: 'USD',
+    subtotal: 25, tax_total: 0, discount_total: 0, total: 25, amount_paid: 0,
+    status: 'unpaid', issued_at: new Date().toISOString(),
+  });
+
+  const refused = await jsonFetch(base, {
+    path: '/api/v1/payments', method: 'POST', body: { invoiceId: invoice.id, gateway: 'blockonomics' },
+  }, token);
+  assert.strictEqual(refused.status, 400);
+  assert.match(refused.data.message, /BLOCKONOMICS_API_KEY/);
+  assert.match(refused.data.message, /address-issuance/);
+  assert.strictEqual(
+    (await app.store.table('payments').find({ invoice_id: invoice.id })).rows.length, 0,
+    'refused initiation leaves no dangling payment row',
+  );
+
+  const methods = await jsonFetch(base, { path: `/api/v1/billing/invoices/${invoice.id}/payment-methods` }, token);
+  const bitcoin = methods.data.gateways.find((g) => g.id === 'blockonomics');
+  assert.strictEqual(bitcoin.available, false);
+  assert.match(bitcoin.reason, /recorded BTC quote/);
 });

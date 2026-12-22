@@ -48,7 +48,7 @@ function visitorLabel(c: Pick<AdminWebChatConversation, 'visitorName' | 'visitor
 function handlingChip(c: Pick<AdminWebChatConversation, 'aiHandling' | 'escalatedAt'>): { label: string; background: string; color: string; border: string } {
   if (c.aiHandling === 'human' && c.escalatedAt) return { label: 'Needs human', background: '#fff7ed', color: '#c2410c', border: '#fdba74' };
   if (c.aiHandling === 'human') return { label: 'Human', background: '#eff6ff', color: '#1d4ed8', border: '#bfdbfe' };
-  return { label: 'AI', background: '#f0fdfa', color: '#0f766e', border: '#99f6e4' };
+  return { label: 'AI', background: '#f7efda', color: '#5f450a', border: '#e6c875' };
 }
 
 function HandlingChip({ conversation }: { conversation: Pick<AdminWebChatConversation, 'aiHandling' | 'escalatedAt'> }) {

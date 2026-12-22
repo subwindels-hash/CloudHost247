@@ -31,9 +31,10 @@ import { z } from 'zod';
  *    safe on mixed endpoints that accept both seeded and generated ids.
  *  - Values are normalised to lowercase so lookups against lowercase seed rows are deterministic.
  *  - This is NOT a weakening to `z.string()`: `z.guid()` is zod's strict GUID/UUID-shape
- *    validator. We deliberately did not relax input validation to hide the defect, and we did not
- *    edit test fixtures. The DB seed data stays untouched and the quarantined migrations stay
- *    quarantined.
+ * validator. We deliberately did not relax input validation to hide the defect, and we did not
+ * edit test fixtures. The DB seed data stays untouched. (The migrations quarantined at the time
+ * of that fix were lifted in code on 2026-12-22 after owner-directed frozen-set review — see
+ * `database/migrate.ts`; nothing here depends on their quarantine state.)
  *
  * Do not use `z.string().uuid()` for catalogue ids. Use `catalogIdSchema` (an alias of
  * `dbUuidSchema`) so the intent is explicit at the call site.

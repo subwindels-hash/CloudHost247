@@ -63,11 +63,12 @@ async function emailIndex(store, userIds) {
 // ============================================================================ admin queries
 
 /** Payment attempts the gateway refused, in the window. Real rows, with the reason that was recorded. */
-async function listFailedPayments(store, { days = 1, now = Date.now() } = {}) {
+async function listFailedPayments(store, { days = 1, userId = null, now = Date.now() } = {}) {
   return guard(async () => {
     const since = now - days * 86_400_000;
     const statuses = new Set(['failed', 'rejected', 'declined']);
     const rows = (await store.table('payments').all())
+      .filter((row) => !userId || row.user_id === userId)
       .filter((row) => statuses.has(String(row.status ?? '').toLowerCase()) && new Date(row.created_at).getTime() >= since)
       .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
     const emails = await emailIndex(store, rows.map((row) => row.user_id));
@@ -216,12 +217,13 @@ async function listSubscriptionRisk(store, { now = Date.now() } = {}) {
 }
 
 /** Deployments and provisioning jobs that have sat in a non-terminal state too long. */
-async function listStuckDeployments(store, { minutes = 60, now = Date.now() } = {}) {
+async function listStuckDeployments(store, { minutes = 60, userId = null, now = Date.now() } = {}) {
   return guard(async () => {
     const cutoff = now - minutes * 60_000;
     const live = new Set(['queued', 'running', 'pending', 'in_progress']);
 
     const deployments = (await store.table('deployments').all())
+      .filter((row) => !userId || row.user_id === userId)
       .filter((row) => live.has(String(row.status ?? '').toLowerCase()) && new Date(row.created_at).getTime() <= cutoff)
       .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))
       .map((row) => ({
@@ -232,6 +234,7 @@ async function listStuckDeployments(store, { minutes = 60, now = Date.now() } = 
       }));
 
     const jobs = (await store.table('provisioning_jobs').all())
+      .filter((row) => !userId || row.user_id === userId)
       .filter((row) => live.has(String(row.status ?? '').toLowerCase()) && new Date(row.created_at).getTime() <= cutoff)
       .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)))
       .map((row) => ({
@@ -245,10 +248,11 @@ async function listStuckDeployments(store, { minutes = 60, now = Date.now() } = 
 }
 
 /** Deployments that ended in failure, with the error that was recorded. */
-async function listFailedDeployments(store, { days = 1, now = Date.now() } = {}) {
+async function listFailedDeployments(store, { days = 1, userId = null, now = Date.now() } = {}) {
   return guard(async () => {
     const since = now - days * 86_400_000;
     const rows = (await store.table('deployments').all())
+      .filter((row) => !userId || row.user_id === userId)
       .filter((row) => String(row.status ?? '').toLowerCase() === 'failed'
         && new Date(row.completed_at ?? row.updated_at ?? row.created_at).getTime() >= since)
       .sort((a, b) => String(b.completed_at ?? b.updated_at ?? b.created_at).localeCompare(String(a.completed_at ?? a.updated_at ?? a.created_at)));
@@ -620,9 +624,21 @@ async function searchKnowledge(store, { query, limit = 3 } = {}) {
  */
 async function createTicket(store, { userId, subject, body }) {
   return guard(async () => {
+    // Idempotent on the customer's own repeated request: the same subject already open
+    // inside the window returns that ticket instead of minting a duplicate — a retried or
+    // double-sent message must not flood the support queue.
+    const boundedSubject = subject.slice(0, 200);
+    const windowStart = Date.now() - 10 * 60_000;
+    const { rows: sameOpen } = await store.table('support_tickets').find({
+      user_id: userId, subject: boundedSubject, status: 'open',
+    });
+    const existing = sameOpen.find((t) => new Date(t.created_at).getTime() >= windowStart);
+    if (existing) {
+      return { ticketId: existing.id, reference: existing.reference, status: existing.status, duplicate: true };
+    }
     const reference = `TCK-${String(Date.now()).slice(-6)}${Math.floor(Math.random() * 90 + 10)}`;
     const ticket = await store.table('support_tickets').insert({
-      id: uuidv7(), reference, user_id: userId, subject: subject.slice(0, 200),
+      id: uuidv7(), reference, user_id: userId, subject: boundedSubject,
       department: 'general', priority: 'normal', status: 'open',
     });
     await store.table('support_ticket_messages').insert({

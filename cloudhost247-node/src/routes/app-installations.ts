@@ -301,7 +301,17 @@ export async function registerAppInstallationRoutes(app: FastifyInstance, env: E
     const auth = await authenticate(request, env, pool);
     const id = parseOrThrow(idSchema, request.params.id);
     const installation = await myInstallationOrThrow(pool, auth.userId, id);
-    const capabilities = (await capabilityForInstallation(pool, env, installation)).operations;
+    // Listing what exists must not fail because support cannot be determined — an installation
+    // with no assigned server (or a missing version row) still has backups worth listing. Report
+    // both operations unsupported with the reason named; the action endpoints keep their 409s.
+    let capabilities: Awaited<ReturnType<typeof capabilityForInstallation>>['operations'];
+    try {
+      capabilities = (await capabilityForInstallation(pool, env, installation)).operations;
+    } catch (err) {
+      if (!(err instanceof ConflictError)) throw err;
+      const undetermined = { supported: false, reason: err.message };
+      capabilities = { backup: undetermined, restore: undetermined } as typeof capabilities;
+    }
     return {
       backups: await listBackupsForInstallation(pool, installation.id),
       backupSupported: capabilities.backup.supported,

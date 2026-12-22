@@ -9,7 +9,7 @@
 .service-showcase__tiles li{flex:1;min-width:0;display:flex;flex-direction:column;gap:12px;align-items:center;padding:17px 8px;background:#fffffff2;border:1px solid #fff;border-radius:15px;box-shadow:0 12px 28px #24345315;font-size:12px;font-weight:600;text-align:center}
 .service-showcase__number{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:#eaf1ff;color:#2659ab;font-size:12px;letter-spacing:.05em}
 .service-showcase--business .service-showcase__number{background:#eee9fb;color:#654b9d}
-.service-showcase--security .service-showcase__number{background:#e5f3ed;color:#35765a}
+.service-showcase--security .service-showcase__number{background:#f7efda;color:#5f450a}
 .service-showcase--network .service-showcase__number{background:#e5f4f7;color:#2c7180}
 .service-showcase figcaption{display:flex;justify-content:center;gap:8px;font-size:10px;color:#657087;margin-top:18px;line-height:1.6;text-align:center}
 .service-landing.service-landing--registry .ch-hero,.service-landing--bespoke>section:first-child,.service-domain-hero{background:linear-gradient(135deg,#fff 15%,#f1f5fb 100%);color:#1c2b44;padding:72px 0;overflow:hidden}

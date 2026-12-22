@@ -11,20 +11,24 @@
  * The real providers (stripe / paypal / paystack / blockonomics) are recognized here so the
  * customer-facing gateway list and the initiation guards can name them, but initiation is refused
  * with the exact reason: creating a provider-side checkout needs live provider egress this build
- * does not have (and for Bitcoin, the provider's address-issuance call plus a recorded quote).
- * Their *inbound* webhooks are fully implemented in src/lib/provider-webhook-service.js.
+ * does not have. Blockonomics is the exception since 2026-12-22 — its initiation (price quote +
+ * address issuance, the same calls the WHMCS plugin makes) is implemented in the gateway module
+ * and runs when BLOCKONOMICS_API_KEY is configured; the payment it creates is fiat-denominated
+ * with the satoshi quote recorded in metadata, and settles through the strict receiver like every
+ * other gateway. Their *inbound* webhooks are fully implemented in
+ * src/lib/provider-webhook-service.js.
  */
 'use strict';
 
 const crypto = require('node:crypto');
 const { v } = require('../core/validate');
-const { NotFoundError, ValidationError, UnauthorizedError } = require('../core/errors');
+const { NotFoundError, ValidationError, UnauthorizedError, UpstreamError } = require('../core/errors');
 const { uuidv7 } = require('../lib/ids');
 const { paymentDto } = require('../lib/payments-dto');
 const { authenticate, asAdmin } = require('../lib/auth');
 const { applySuccessfulPayment } = require('../lib/billing-apply');
 const {
-  INITIATION_GATEWAYS, isWebhookGateway, initiationStatus, listGateways,
+  INITIATION_GATEWAYS, isWebhookGateway, initiationStatus, listGateways, getWebhookGateway,
 } = require('../lib/gateways');
 const { processProviderWebhook } = require('../lib/provider-webhook-service');
 
@@ -51,6 +55,39 @@ function assertGatewayCanInitiate(gatewayId, config) {
   const status = initiationStatus(gatewayId, config);
   if (!status.available) throw new ValidationError(status.reason);
   return status;
+}
+
+/**
+ * Creates a pending Blockonomics payment for an invoice balance: quotes the fiat amount in
+ * satoshis, gets a monitored address issued, and only then writes the payment row — fiat-
+ * denominated like every other gateway's, with the quote in `metadata.crypto` and the address as
+ * its `gateway_reference` (which is how the callback receiver finds it). If the provider call
+ * fails, no row exists: there is never a pending payment pointing at an address that was not
+ * issued, or without the quote its settlement will be checked against.
+ */
+async function createBlockonomicsPayment(store, config, deps, { invoice, userId, balance }) {
+  let quote;
+  try {
+    quote = await getWebhookGateway('blockonomics').createCheckoutQuote(config, {
+      fiatCurrency: invoice.currency,
+      fiatAmount: balance,
+      fetchImpl: deps.fetchImpl,
+    });
+  } catch (err) {
+    throw new UpstreamError(`Bitcoin checkout could not be prepared: ${err.message}`);
+  }
+  return store.table('payments').insert({
+    id: uuidv7(),
+    invoice_id: invoice.id,
+    order_id: invoice.order_id,
+    user_id: userId,
+    gateway: 'blockonomics',
+    gateway_reference: quote.address,
+    currency: invoice.currency,
+    amount: balance,
+    status: 'pending',
+    metadata: { crypto: quote.crypto },
+  });
 }
 
 function signWebhook(secret, body) {
@@ -82,6 +119,24 @@ function register(router, deps) {
 
     const balance = Math.round((invoice.total - (invoice.amount_paid ?? 0)) * 100) / 100;
     if (balance <= 0) throw new ValidationError('This invoice is already paid');
+
+    if (input.gateway === 'blockonomics') {
+      const payment = await createBlockonomicsPayment(store, config, deps, { invoice, userId: auth.id, balance });
+      const quote = payment.metadata.crypto;
+      ctx.code(201).json({
+        paymentId: payment.id,
+        gateway: 'blockonomics',
+        status: 'pending',
+        address: payment.gateway_reference,
+        cryptoCurrency: quote.currency,
+        expectedSatoshis: quote.expected_minor,
+        fiatAmount: balance,
+        fiatCurrency: invoice.currency,
+        rateMinorPerBtc: quote.rate_minor_per_btc,
+        quotedAt: quote.quoted_at,
+      });
+      return;
+    }
 
     const payment = await store.table('payments').insert({
       id: uuidv7(),
@@ -125,6 +180,14 @@ function register(router, deps) {
 
     const balance = Math.round((invoice.total - (invoice.amount_paid ?? 0)) * 100) / 100;
     if (balance <= 0) throw new ValidationError('This invoice is already paid');
+
+    if (gateway === 'blockonomics') {
+      const payment = await createBlockonomicsPayment(store, config, deps, { invoice, userId: auth.id, balance });
+      // The DTO already carries the address as providerReference; the quote rides alongside it so
+      // the customer sees exactly how many satoshis the checkout expects.
+      ctx.code(201).json({ payment: { ...paymentDto(payment), cryptoQuote: payment.metadata.crypto } });
+      return;
+    }
 
     const payment = await store.table('payments').insert({
       id: uuidv7(),

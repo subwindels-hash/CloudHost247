@@ -7,6 +7,8 @@ RDP_ARCHIVE_SHA256='89bf89129458032ffe9efff4000f5c695d0534cc05e785b3a2602ec9784c
 # Reviewed, deliberate deviations from the extracted archive. Every other entry must still
 # match byte-for-byte; these are pinned by (byte delta, post-edit sha256) so the exact change
 # is asserted rather than the comparison being skipped.
+# Superseded 2026-12-22: the rebuild restore removed the vendor entry point, so this pin now
+# records the 2026-10-03 edit as history rather than guarding a live file.
 #
 # `RDP.php` - 2026-10-03. `RDP_ConfigOptions` used `trim(string: $stock->{'name '})`, a PHP
 # 8.0 named argument. On PHP 7.4 - the version scripts/release-candidate-check.sh lints and
@@ -26,34 +28,39 @@ class ArchiveIntegrationTests(unittest.TestCase):
   templates=['acceptableusepolicy.tpl','backuppolicy.tpl','cookiepolicy.tpl','cybercrimepolicy.tpl','datadeletion.tpl','dataprivacynoticeandconsentform.tpl','dataprotectionstandards.tpl','domainagreement.tpl','domainregistrationaddendum.tpl','domainrenewalpolicy.tpl','fairusagepolicy.tpl','faqs.tpl','helpcenter.tpl','legal.tpl','legalnotice.tpl','privacypolicy.tpl','refundpolicy.tpl','termsofservice.tpl','trademarkpolicy.tpl']
   for name in controllers:self.assertTrue((ROOT/name).is_file(),name);self.assertIn('PHP/'+name,review)
   for name in templates:self.assertTrue((ROOT/'templates/cloudhost247_legacy'/name).is_file(),name);self.assertIn('TPL/'+name,review)
- def test_rdp_module_is_the_extracted_vendor_copy_and_the_rebuild_survives(self):
-  """2026-10-02: the owner directed that RDP.zip be extracted into the module path.
+ def test_rdp_module_is_the_restored_secure_rebuild(self):
+  """2026-12-22: the vendor extraction of 2026-10-02 was reversed.
 
-  WHMCS now loads the vendor RDP Arena module, byte-for-byte as archived. The
-  independent secure rebuild stays in the tree but is inert: nothing in the vendor
-  entry point requires it. Both halves are pinned, so the swap can neither be
-  silently reversed nor silently half-done, and so no reader mistakes the active
-  module for the rebuild's security model.
+  `RDP.php` and both templates were restored byte-for-byte from the rebuild commit
+  f8df7de, the eleven vendor-added files were removed, and the one later improvement to
+  a surviving rebuild file (the client.css theme token) was kept. WHMCS now loads the
+  independent secure rebuild. Both states stay pinned from this side too, so the vendor
+  module can neither creep back nor be half-restored, and so no reader mistakes the
+  active module for the vendor one. Byte-for-byte SHA-256 pins for the three restored
+  files live in tests/rdp/test_static.py; the vendor-era behaviours and their exact
+  strings are recorded in docs/independent-rebuild/RDP-SECURE-REBUILD-WORK-ITEM.md.
   """
   module=ROOT/'modules/servers/RDP'
   entry=(module/'RDP.php').read_text()
-  for callback in ('RDP_MetaData','RDP_ConfigOptions','RDP_CreateAccount','RDP_SuspendAccount','RDP_UnsuspendAccount','RDP_TerminateAccount','RDP_Renew','RDP_ClientArea','RDP_AdminServicesTabFields','RDP_TestConnection'):
+  for callback in ('RDP_MetaData','RDP_ConfigOptions','RDP_CreateAccount','RDP_SuspendAccount','RDP_UnsuspendAccount','RDP_TerminateAccount','RDP_ClientArea','RDP_AdminServicesTabFields','RDP_TestConnection'):
    self.assertIn('function '+callback,entry,callback)
-  helper=(module/'lib/Helper.php').read_text()
-  # The vendor client talks to one hard-coded provider endpoint, follows redirects, sets no
-  # TLS verification option and caps nothing; the module handles RDP passwords in the client
-  # area, in customvars and in a welcome email it creates. Recorded, not judged.
-  self.assertIn('https://www.rdparena.com/payments/resellerapi.php',helper)
-  self.assertIn('CURLOPT_FOLLOWLOCATION, 1',helper)
-  self.assertNotIn('CURLOPT_SSL_VERIFYPEER',helper)
-  self.assertIn('RDP_password',entry)
-  self.assertTrue((module/'hooks.php').is_file())
-  # The rebuild is still present, inert and recoverable - and it is still the one that
-  # allowlists the endpoint instead of hard-coding it.
+  self.assertIn("require_once __DIR__.'/bootstrap.php'",entry)
+  self.assertIn('ConfigResolver::resolve',entry)
+  # The vendor client's hard-coded endpoint and clear-text password handling are gone:
+  # recorded here as absences so their return fails loudly instead of passing unnoticed.
+  self.assertNotIn('rdparena',entry)
+  self.assertNotIn('RDP_password',entry)
+  self.assertFalse((module/'lib/Helper.php').exists())
+  self.assertFalse((module/'hooks.php').exists())
+  # The rebuild is present and active - and it is still the one that allowlists the
+  # endpoint instead of hard-coding it.
   for kept in ('bootstrap.php','lib/Api/ConfigResolver.php','lib/Api/ProviderClient.php','lib/Api/ProviderException.php','lib/Contracts/Ledger.php','lib/Contracts/Provider.php','lib/Operations/DatabaseLedger.php','lib/Operations/LifecycleService.php','migrations/V100.php','assets/css/client.css'):
    self.assertTrue((module/kept).is_file(),kept)
   self.assertIn('CH247_RDP_ALLOWED_HOSTS',(module/'lib/Api/ProviderClient.php').read_text())
   self.assertIn('CURLOPT_FOLLOWLOCATION=>false',(module/'lib/Api/ProviderClient.php').read_text())
+  overview=(module/'templates/overview.tpl').read_text()
+  self.assertGreaterEqual(overview.count('|escape'),7)
+  self.assertNotIn('data-password',overview)
  def test_rdp_archive_matches_what_was_extracted_wherever_it_is_held(self):
   """Byte-for-byte proof of two things, on a host that still holds the archive.
 
@@ -79,20 +86,14 @@ class ArchiveIntegrationTests(unittest.TestCase):
   self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(),RDP_ARCHIVE_SHA256,'vendor RDP archive was modified')
   with zipfile.ZipFile(archive) as z:
    self.assertEqual(len(z.infolist()),20);self.assertIn('RDP.php',z.namelist());self.assertIn('lib/Helper.php',z.namelist())
-   for info in z.infolist():
-    if info.is_dir(): continue
-    extracted=ROOT/'modules/servers/RDP'/info.filename
-    self.assertTrue(extracted.is_file(),info.filename)
-    if info.filename in REVIEWED_DEVIATIONS:
-     # Reviewed and deliberate, 2026-10-03: see the rationale on REVIEWED_DEVIATIONS. Pinned
-     # by exact byte delta and subject hash rather than skipped, so an unreviewed second edit
-     # to the same file still fails here.
-     expected_delta,expected_subject,reason=REVIEWED_DEVIATIONS[info.filename]
-     archived=z.read(info.filename);current=extracted.read_bytes()
-     self.assertEqual(len(archived)-len(current),expected_delta,reason+' (byte delta changed)')
-     self.assertEqual(hashlib.sha256(current).hexdigest(),expected_subject,reason+' (content changed beyond the reviewed edit)')
-     continue
-    self.assertEqual(hashlib.sha256(z.read(info.filename)).hexdigest(),hashlib.sha256(extracted.read_bytes()).hexdigest(),'extracted copy drifted from the archive: '+info.filename)
+  # Byte-for-byte equality with the extracted tree applied only while the vendor copy was
+  # the active module (2026-10-02 to 2026-12-22), with REVIEWED_DEVIATIONS pinning the one
+  # deliberate edit of that era. The 2026-12-22 restore replaced RDP.php and both templates
+  # with the rebuild originals and removed the eleven vendor-added files, so equality no
+  # longer holds by design. The archive's intake hash and structure above are still pinned
+  # wherever the archive is held; the restored state is pinned by
+  # test_rdp_module_is_the_restored_secure_rebuild and tests/rdp/test_static.py.
+  self.skipTest('RDP.zip is held here and its intake hash still verifies, but the module was restored to the secure rebuild on 2026-12-22: extracted-copy equality is superseded')
  def test_no_reviewed_archive_is_left_in_the_tree(self):
   # pages.zip was removed after its review, RDP.zip after its extraction, DNS Checker.zip
   # because its 27 files were already in the tree byte-for-byte. *.zip is not distributed.

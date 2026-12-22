@@ -295,6 +295,14 @@ a { color: var(--blue-dark); }
 .messages li p { margin: 4px 0 0; white-space: pre-wrap; }
 .messages li.is-own { background: #f1f7f4; }
 
+/* Phase 5E billing summary cards + crypto payment instructions */
+.summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 1rem; margin-bottom: 1rem; }
+.summary-card { display: flex; flex-direction: column; gap: .25rem; }
+.summary-label { font-size: .85rem; color: var(--muted, #667); }
+.summary-value { font-size: 1.5rem; font-weight: 600; }
+.bitcoin-instructions { border: 1px solid var(--border, #ccd); border-radius: 8px; padding: 1rem; margin-top: 1rem; }
+.bitcoin-instructions code { word-break: break-all; }
+
 /* ── Print & accounting ─────────────────────────────────────────────────────
    Invoice views print as formal receipts: no navigation chrome, no action
    buttons or forms — the data and money columns only, on paper-colored pages. */

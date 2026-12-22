@@ -277,6 +277,20 @@ const queryString = (params) => {
   return qs ? `?${qs}` : '';
 };
 
+export const aiApi = {
+  tasks: (params = {}) => api(`/api/v1/account/ai/tasks${queryString(params)}`),
+  task: (id) => api(`/api/v1/account/ai/tasks/${encodeURIComponent(id)}`),
+  taskApprove: (id) => api(`/api/v1/account/ai/tasks/${encodeURIComponent(id)}/approve`, { method: 'POST', body: {} }),
+  taskReject: (id, note) => api(`/api/v1/account/ai/tasks/${encodeURIComponent(id)}/reject`, { method: 'POST', body: { ...(note ? { note } : {}) } }),
+  taskCancel: (id) => api(`/api/v1/account/ai/tasks/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: {} }),
+  taskExecute: (id) => api(`/api/v1/account/ai/tasks/${encodeURIComponent(id)}/execute`, { method: 'POST', body: {} }),
+  taskReconcile: (id) => api(`/api/v1/account/ai/tasks/${encodeURIComponent(id)}/reconcile`, { method: 'POST', body: {} }),
+  salesMessage: (payload) => api('/api/v1/account/ai/sales/message', { method: 'POST', body: payload }),
+  prepareCheckout: (id) => api(`/api/v1/account/ai/sales/tasks/${encodeURIComponent(id)}/prepare-checkout`, { method: 'POST', body: {} }),
+  accountMessage: (payload) => api('/api/v1/account/ai/account/message', { method: 'POST', body: payload }),
+  techsupportMessage: (payload) => api('/api/v1/account/ai/techsupport/message', { method: 'POST', body: payload }),
+};
+
 export const dnsApi = {
   zones: () => api('/api/v1/dns/zones'),
   zone: (id) => api(`/api/v1/dns/zones/${encodeURIComponent(id)}`),
@@ -458,6 +472,18 @@ export const adminApi = {
     api(`/api/v1/admin/invoices/${encodeURIComponent(id)}/refund`, { method: 'POST', body: { amount, reason } }),
   adminLedger: (params = {}) => api(`/api/v1/admin/billing/ledger${queryString(params)}`),
   adminReconciliation: () => api('/api/v1/admin/billing/reconciliation'),
+  adminAiOpsOverview: () => api('/api/v1/admin/ai/agent-ops/overview'),
+  adminAiOpsAttention: (params = {}) => api(`/api/v1/admin/ai/agent-ops/attention${queryString(params)}`),
+  adminAiAgentTasks: (params = {}) => api(`/api/v1/admin/ai/agent-tasks${queryString(params)}`),
+  adminAiAgentTask: (id) => api(`/api/v1/admin/ai/agent-tasks/${encodeURIComponent(id)}`),
+  adminSmsProviders: () => api('/api/v1/admin/sms/providers'),
+  adminSmsBalance: (id) => api(`/api/v1/admin/sms/providers/${encodeURIComponent(id)}/balance`),
+  adminSmsOffers: (id, params = {}) => api(`/api/v1/admin/sms/providers/${encodeURIComponent(id)}/offers${queryString(params)}`),
+  adminSmsVerifications: (params = {}) => api(`/api/v1/admin/sms/verifications${queryString(params)}`),
+  adminSmsStartVerification: (payload) => api('/api/v1/admin/sms/verifications', { method: 'POST', body: payload }),
+  adminSmsVerification: (id) => api(`/api/v1/admin/sms/verifications/${encodeURIComponent(id)}`),
+  adminSmsFinishVerification: (id) => api(`/api/v1/admin/sms/verifications/${encodeURIComponent(id)}/finish`, { method: 'POST', body: {} }),
+  adminSmsCancelVerification: (id, reason) => api(`/api/v1/admin/sms/verifications/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: { reason } }),
   confirmPayment: (id) => api(`/api/v1/admin/payments/${encodeURIComponent(id)}/confirm`, { method: 'POST', body: {} }),
   rejectPayment: (id, reason) =>
     api(`/api/v1/admin/payments/${encodeURIComponent(id)}/reject`, { method: 'POST', body: { reason } }),

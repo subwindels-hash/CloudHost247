@@ -199,7 +199,10 @@ function routeOk(path) {
    * through here. It resolves only if the file is actually in the repository, so a renamed or
    * mistyped asset fails the audit instead of passing as an unknown-but-plausible route.
    */
-  if (/\.[a-z0-9]{2,5}$/i.test(clean) && existsSync(join(ROOT, clean))) return true;
+  // The SPA's static assets live under cloudhost247-node/frontend/public/ and are copied to the
+  // served root at build time, so that tree resolves extension paths too (license texts, notices).
+  if (/\.[a-z0-9]{2,5}$/i.test(clean)
+    && (existsSync(join(ROOT, clean)) || existsSync(join(ROOT, 'cloudhost247-node/frontend/public', clean)))) return true;
   if (SPA_ROUTES.has(clean) || CONTENT_ROUTES.has(clean) || TOOL_PATHS.has(clean)) return true;
   if (LEGAL.some((document) => document.spa === clean)) return true;
   if (DOCS.some((document) => document.href === clean)) return true;

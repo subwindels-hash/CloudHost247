@@ -77,6 +77,13 @@ test('billing screens: overview + detail contracts over the real API', async (t)
       const ledger = await jsonFetch(base, { path: '/api/v1/billing/ledger' }, owner);
       assert.strictEqual(ledger.status, 200, JSON.stringify(ledger.data));
       assert.ok(Array.isArray(ledger.data.ledger), 'ledger key feeds the ledger card');
+      // Phase 5E: rows name their invoice so the page links into the detail view, and the
+      // standing figures (active services, unpaid count) ride along without a second fetch.
+      for (const row of ledger.data.ledger) {
+        assert.ok('invoiceId' in row, 'ledger rows carry invoiceId for the detail link');
+      }
+      assert.strictEqual(typeof ledger.data.standing?.activeServices, 'number', 'standing carries activeServices');
+      assert.strictEqual(ledger.data.standing?.unpaidInvoices, 1, 'standing counts the unpaid invoice');
     });
 
     await t.test('InvoiceDetailPage load: amounts, payment methods with refusals, and the poll target', async () => {
@@ -124,6 +131,18 @@ test('billing screens: overview + detail contracts over the real API', async (t)
 
       const after = await jsonFetch(base, { path: `/api/v1/invoices/${invoiceId}` }, owner);
       assert.strictEqual(after.data.invoice.status, 'paid', 'the settled invoice flips by server state alone');
+
+      // The settled attempt shows in the history with its amount and succeeded status, and the
+      // list summary flips to paid/outstanding-zero — all server computation.
+      assert.strictEqual(after.data.payments.length, 1, 'the attempt appears in the history');
+      assert.strictEqual(after.data.payments[0].gateway, 'sandbox');
+      assert.strictEqual(after.data.payments[0].status, 'succeeded', 'applied payments read succeeded');
+      assert.strictEqual(after.data.payments[0].amount, 9.99);
+      const listAfter = await jsonFetch(base, { path: '/api/v1/invoices' }, owner);
+      const settled = listAfter.data.summary?.byCurrency?.USD;
+      assert.strictEqual(settled.paidCount, 1, 'the summary flips to paid');
+      assert.strictEqual(settled.unpaidCount, 0);
+      assert.strictEqual(settled.outstanding, 0);
     });
 
     await t.test('ownership boundary: another customer gets 404, never 403', async () => {
@@ -144,10 +163,27 @@ test('billing screens: page sources pin the Phase 5E surface features', () => {
   assert.ok(DETAIL_SRC.includes('Print receipt'), 'the print action is reachable');
   assert.ok(DETAIL_SRC.includes('formatMoney'), 'money renders through the shared formatter');
 
+  // Phase 5E detail additions: line items, payment history, receipt identity, and the
+  // Blockonomics instructions (Module #5 initiation quote rendered verbatim, never derived).
+  assert.ok(DETAIL_SRC.includes('Payment history'), 'the detail shows payment-attempt history');
+  assert.ok(DETAIL_SRC.includes('Billed to'), 'the receipt names the billed-to customer');
+  assert.ok(DETAIL_SRC.includes('bitcoin-instructions'), 'crypto payment instructions render');
+  assert.ok(DETAIL_SRC.includes('expectedSatoshis'), 'the exact satoshi amount is shown');
+  assert.ok(DETAIL_SRC.includes('Copy address'), 'the deposit address can be copied');
+
   // BillingPage — the invoices table with a status filter.
   assert.ok(LIST_SRC.includes('invoice-status-filter'), 'the invoices list carries a status filter');
   assert.ok(LIST_SRC.includes('shownInvoices'), 'the filter selects rows for the table');
   assert.ok(LIST_SRC.includes('No invoices with that status'), 'an emptied filter says so');
+
+  // Phase 5E overview additions: summary cards, the outstanding alert, Pay now, ledger links.
+  assert.ok(LIST_SRC.includes('summary-grid'), 'summary cards render from the server summary');
+  assert.ok(LIST_SRC.includes('Outstanding'), 'the outstanding balance is a first-class figure');
+  assert.ok(LIST_SRC.includes('unpaid'), 'unpaid invoices are headlined');
+  assert.ok(LIST_SRC.includes('Pay now'), 'open invoices get a quick pay action');
+  assert.ok(LIST_SRC.includes('entry.invoiceId'), 'ledger rows link into their invoice');
+  assert.ok(STYLES_SRC.includes('.summary-grid'), 'summary cards are styled');
+  assert.ok(STYLES_SRC.includes('.bitcoin-instructions'), 'crypto instructions are styled');
 
   // Print stylesheet — receipt-grade output without chrome or actions.
   assert.ok(STYLES_SRC.includes('@media print'), 'print rules exist');

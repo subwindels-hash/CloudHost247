@@ -17,7 +17,7 @@ import assert from 'node:assert/strict';
 import test, { describe, it } from 'node:test';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
@@ -265,7 +265,7 @@ test('http and tcp checks probe inside the compose network and report the port a
   assert.equal(tcp.detail, 'tcp connect ok on :5432');
 
   const [httpCall, tcpCall] = box.calls();
-  assert.match(httpCall, /exec -T app sh -c curl -fsS -m 3 -o \/dev\/null http:\/\/127\.0\.0\.1:8080\/healthz/);
+  assert.match(httpCall, /exec -T app sh -c curl -fsS -m 3 -o \/dev\/null 'http:\/\/127\.0\.0\.1:8080\/healthz'/);
   assert.match(tcpCall, /exec -T app sh -c timeout 10 sh -c 'cat < \/dev\/null > \/dev\/tcp\/127\.0\.0\.1\/5432'/);
 });
 
@@ -281,6 +281,34 @@ test('the probe timeout is clamped to the 30s ceiling', async (t) => {
   const box = sandbox(t);
   await runHealthcheck(box.appsDir, PROJECT, 'app', { type: 'http', timeoutMs: 600_000 });
   assert.match(box.calls()[0], /curl -fsS -m 30 /);
+});
+
+test('an http probe path with shell metacharacters fails closed and runs no probe', async (t) => {
+  // The probe is a `sh -c` string inside the service; a path is data, never shell. Before this
+  // validation the path was interpolated verbatim, so a signed-but-malformed manifest path like
+  // `/health;touch${IFS}/tmp/pwned` would have executed inside the container.
+  const box = sandbox(t);
+  for (const path of ['/health;touch${IFS}/tmp/pwned', '/health&&id', '/health$(id)', '/health`id`', 'relative/path', '/hea lth']) {
+    const result = await runHealthcheck(box.appsDir, PROJECT, 'app', { type: 'http', port: 8080, path });
+    assert.equal(result.healthy, false, `expected failure for path=${path}`);
+    assert.match(result.detail, /invalid healthcheck/);
+  }
+  assert.deepEqual(box.calls(), [], 'no probe command may be built from a metacharacter path');
+});
+
+test('a non-integer probe port fails closed and runs no probe', async (t) => {
+  const box = sandbox(t);
+  for (const check of [
+    { type: 'tcp', port: '80;id' },
+    { type: 'tcp', port: 0 },
+    { type: 'tcp', port: 70000 },
+    { type: 'http', port: '8080 || id', path: '/healthz' },
+  ]) {
+    const result = await runHealthcheck(box.appsDir, PROJECT, 'app', check);
+    assert.equal(result.healthy, false, `expected failure for ${JSON.stringify(check)}`);
+    assert.match(result.detail, /invalid healthcheck/);
+  }
+  assert.deepEqual(box.calls(), [], 'no probe command may be built from an invalid port');
 });
 
 // --- backup: the archive itself ------------------------------------------------------------------
@@ -354,6 +382,7 @@ test('a database dump is taken from whatever the database service is actually ca
   // Service names are free-form slugs in the manifest schema; the old implementation only ever tried a
   // service literally named `db`, so this project was dumped by nobody — and said nothing about it.
   const box = sandbox(t, {
+    delegateTar: true,
     dockerStub: dumpStub({ __services: 'app postgres', 'postgres:pg_dumpall': 'PGDUMP-OK' }),
   });
   const result = await runBackup(box.appsDir, box.backupDir, PROJECT, { includeDatabases: true });
@@ -361,8 +390,16 @@ test('a database dump is taken from whatever the database service is actually ca
   assert.equal(result.databaseDump.engine, 'postgres');
   assert.equal(result.databaseDump.service, 'postgres');
   assert.equal(result.includes.databases, 'postgres');
-  assert.equal(readFileSync(result.databaseDump.file, 'utf8'), 'PGDUMP-OK');
-  assert.equal(statSync(result.databaseDump.file).mode & 0o777, 0o600);
+  // The loose dump copy is removed once tar has captured it (a full database copy must not sit
+  // in the live volumes tree readable by the app service); the archived member must hold the dump.
+  assert.equal(existsSync(result.databaseDump.file), false, 'loose dump copy must be removed after backup');
+  assert.equal(
+    execFileSync(REAL_TAR, ['-xzOf', result.archivePath, './volumes/db-dump-postgres.sql']).toString(),
+    'PGDUMP-OK'
+  );
+  const dumpLine = execFileSync(REAL_TAR, ['-tzvf', result.archivePath]).toString().split('\n')
+    .find((l) => l.includes('db-dump-postgres.sql'));
+  assert.match(dumpLine ?? '', /^[-l]rw------- /, 'the archived dump must carry 0600 permissions');
   assert.match(box.calls().join('\n'), /config --services/);
 });
 
@@ -370,6 +407,7 @@ test('a MongoDB project really gets a mongodump, captured as bytes', async (t) =
   // `database: 'mongodb'` is a first-class manifest dependency and BSON is not text: decoding the dump
   // as utf8 replaces every invalid byte sequence, so it must be captured and written as a buffer.
   const box = sandbox(t, {
+    delegateTar: true,
     dockerStub: [
       'if [ "$4" = "config" ]; then printf "app\\nmongo\\n"; exit 0; fi',
       'if [ "$4" = "exec" ]; then',
@@ -387,7 +425,8 @@ test('a MongoDB project really gets a mongodump, captured as bytes', async (t) =
   assert.equal(result.databaseDump.engine, 'mongodb');
   assert.equal(result.databaseDump.service, 'mongo');
   assert.match(result.databaseDump.file, /db-dump-mongodb\.archive$/);
-  const bytes = readFileSync(result.databaseDump.file);
+  assert.equal(existsSync(result.databaseDump.file), false, 'loose dump copy must be removed after backup');
+  const bytes = execFileSync(REAL_TAR, ['-xzOf', result.archivePath, './volumes/db-dump-mongodb.archive']);
   assert.deepEqual([...bytes], [0xff, 0xfe, 0x41, 0x42, 0x53, 0x4f, 0x4e], 'the dump must survive byte-for-byte');
 });
 
@@ -477,6 +516,52 @@ test('restore refuses an archive whose member paths escape the project directory
   assert.deepEqual(box.calls().filter((c) => c.includes('-xzf')), [], 'the escape must be refused before extraction');
 });
 
+test('restore refuses a symlink member escaping the project directory, before extracting anything', async (t) => {
+  // The member NAME `volumes/escape` is an ordinary relative path and passed the name-only
+  // checks; as a symlink to an absolute path, the following member beneath it is written
+  // outside the project on extract (GNU tar follows the link - verified empirically). The
+  // verbose-listing target check must refuse the whole restore first.
+  const box = sandbox(t, { delegateTar: true });
+  const outside = mkdtempSync(path.join(box.root, 'outside-'));
+  const staged = mkdtempSync(path.join(box.root, 'escape-'));
+  mkdirSync(path.join(staged, 'volumes'), { recursive: true });
+  writeFileSync(path.join(staged, 'volumes/legit.txt'), 'legit');
+  symlinkSync(outside, path.join(staged, 'volumes/escape'));
+  writeFileSync(path.join(staged, 'evil.txt'), 'EVIL');
+  const evil = path.join(box.backupDir, 'symlink-escape.tar.gz');
+  execFileSync(REAL_TAR, ['-czf', evil, '-C', staged, '--transform', 's|^\\./evil\\.txt|./volumes/escape/evil.txt|', '.']);
+  assert.match(execFileSync(REAL_TAR, ['-tvzf', evil]).toString(), /volumes\/escape -> /);
+
+  await assert.rejects(
+    () => restoreBackup(box.appsDir, box.backupDir, PROJECT, evil),
+    /link member escaping the project directory/
+  );
+  assert.deepEqual(box.calls().filter((c) => c.includes('-xzf')), [], 'the escape must be refused before extraction');
+  assert.equal(existsSync(path.join(outside, 'evil.txt')), false, 'nothing may be written through the symlink');
+});
+
+test('restore allows in-tree symlink members and refuses relative escapes', async (t) => {
+  const box = sandbox(t, { delegateTar: true });
+  const staged = mkdtempSync(path.join(box.root, 'links-'));
+  mkdirSync(path.join(staged, 'volumes'), { recursive: true });
+  writeFileSync(path.join(staged, 'volumes/legit.txt'), 'legit');
+  symlinkSync('legit.txt', path.join(staged, 'volumes/alias'));
+  const ok = path.join(box.backupDir, 'links-ok.tar.gz');
+  execFileSync(REAL_TAR, ['-czf', ok, '-C', staged, '.']);
+  const result = await restoreBackup(box.appsDir, box.backupDir, PROJECT, ok);
+  assert.equal(result.restored, true, 'a symlink resolving inside the project is legitimate (node_modules/.bin-style)');
+  assert.equal(readFileSync(path.join(box.projectDir, 'volumes/legit.txt'), 'utf8'), 'legit');
+
+  symlinkSync(`../..${path.sep}outside-rel`, path.join(staged, 'volumes/rel'));
+  const bad = path.join(box.backupDir, 'links-bad.tar.gz');
+  execFileSync(REAL_TAR, ['-czf', bad, '-C', staged, '.']);
+  await assert.rejects(
+    () => restoreBackup(box.appsDir, box.backupDir, PROJECT, bad),
+    /link member escaping the project directory/,
+    'a relative target resolving above the project root must refuse'
+  );
+});
+
 test('restore verifies first, then extracts, and reports how many members it applied', async (t) => {
   const box = sandbox(t, { delegateTar: true });
   const archive = makeArchive(box.backupDir, 'good.tar.gz', {
@@ -489,9 +574,10 @@ test('restore verifies first, then extracts, and reports how many members it app
   assert.equal(result.restored, true);
   assert.equal(result.members, 6, 'three files, two directories and the "." root entry');
   assert.equal(readFileSync(path.join(box.projectDir, 'volumes/app/data.txt'), 'utf8'), 'payload');
-  const [first, second] = box.calls();
+  const [first, second, third] = box.calls();
   assert.match(first, /^tar\t-tzf /, 'the archive must be listed before anything is written');
-  assert.match(second, /^tar\t-xzf /);
+  assert.match(second, /^tar\t-tzvf /, 'link targets must be checked before anything is written');
+  assert.match(third, /^tar\t-xzf /);
 });
 
 test('restore still refuses an archive outside the agent backup directory', async (t) => {
