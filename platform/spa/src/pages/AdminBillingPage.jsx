@@ -96,6 +96,31 @@ export default function AdminBillingPage() {
             <p className="muted">Other currencies: {Object.entries(recon.otherCurrencies).map(([code, t]) => `${code} outstanding ${t.outstanding}`).join(' · ')}</p>
           )}
           <p className="muted">{recon.note}</p>
+          {recon.report && (
+            <div>
+              <h3>Reconciliation health</h3>
+              <p>
+                <strong>{humanizeStatus(recon.report.status)}</strong>{' '}
+                <span className="muted">
+                  {recon.report.summary?.totalViolations ?? 0} violation(s) ·{' '}
+                  {recon.report.summary?.totalInvoicesAudited ?? 0} invoices ·{' '}
+                  {recon.report.summary?.totalOrdersAudited ?? 0} orders ·{' '}
+                  {recon.report.summary?.totalPaymentsAudited ?? 0} payments ·{' '}
+                  {recon.report.summary?.totalLedgerEntriesAudited ?? 0} ledger entries audited
+                </span>
+              </p>
+              <ul className="list">
+                {Object.entries(recon.report.invariantChecks ?? {}).map(([name, ok]) => (
+                  <li key={name}>{name.replace(/_/g, ' ')}: <strong>{ok ? 'pass' : 'FAIL'}</strong></li>
+                ))}
+              </ul>
+              {(recon.report.violations ?? []).map((v) => (
+                <p key={`${v.invariant}-${v.recordId}`} className="muted">
+                  {v.invariant}: {v.description} (record {v.recordId})
+                </p>
+              ))}
+            </div>
+          )}
         </section>
       )}
 

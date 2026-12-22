@@ -21,6 +21,7 @@ const { uuidv7 } = require('../lib/ids');
 const { asAdmin } = require('../lib/auth');
 const { applySuccessfulPayment, round2 } = require('../lib/billing-apply');
 const { paymentDto } = require('../lib/payments-dto');
+const { runFinancialReconciliation } = require('../lib/reconciliation');
 
 const name = 'admin-billing';
 
@@ -204,11 +205,16 @@ function register(router, deps) {
       byCurrency[currency] = totalsFor(rows.filter((row) => codeOf(row) === currency));
     }
 
+    // Phase 5G: the invariant health report rides alongside the money position (the TS route
+    // wraps the same report as { report }); the totals above stay untouched for existing screens.
+    const report = await runFinancialReconciliation(store);
+
     ctx.json({
       currency: 'USD',
       ...usd,
       otherCurrencies: byCurrency, // reported as stored: the ledger's precision, not a currency's ideal
       note: 'USD totals only. Entries in other currencies are reported under otherCurrencies; they are never added into these figures.',
+      report,
     });
   }));
 
