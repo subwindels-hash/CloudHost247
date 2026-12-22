@@ -102,6 +102,7 @@ const envSchema = v.object({
   RATE_LIMIT_WINDOW_MS: v.coerce.number().int().positive().default(60000),
   RATE_LIMIT_MAX: v.coerce.number().int().positive().default(300),
   RATE_LIMIT_AUTH_MAX: v.coerce.number().int().positive().default(20),
+  AI_TASK_APPROVAL_TTL_MINUTES: v.coerce.number().int().positive().default(30),
 
   // --- framing (sandbox/preview hosts only) ---
   // Space-separated CSP sources allowed to embed the app in an iframe, e.g.

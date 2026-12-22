@@ -2172,6 +2172,51 @@ const TABLES = {
   },
 
   // -------------------------------------------------------------------------
+  // AI agent tasks — the durable lifecycle the customer assistant works tasks
+  // through (Phase 2). Concise summaries and status events only: no private
+  // reasoning, no secrets, nothing here is a transcript.
+  // -------------------------------------------------------------------------
+  ai_agent_tasks: {
+    columns: {
+      id: pk(),
+      user_id: uuid({ required: true }),
+      agent_slug: text({ required: true }),
+      status: text({ default: 'UNDERSTANDING' }),
+      title: text({ nullable: true }),
+      summary: text({ nullable: true }),
+      intent: text({ nullable: true }),
+      idempotency_key: text({ nullable: true }),
+      context: jsonb({ default: {} }),
+      approval_expires_at: { type: 'timestamptz', nullable: true },
+      approved_at: { type: 'timestamptz', nullable: true },
+      outcome: text({ nullable: true }),
+      failure_reason: text({ nullable: true }),
+      created_at: ts(),
+      updated_at: ts(),
+    },
+    indexes: [
+      { name: 'ai_agent_tasks_user_idx', columns: ['user_id'] },
+      { name: 'ai_agent_tasks_idem_key', columns: ['user_id', 'idempotency_key'], unique: true, sparse: true },
+    ],
+  },
+
+  ai_agent_task_events: {
+    columns: {
+      id: pk(),
+      task_id: uuid({ required: true }),
+      user_id: uuid({ required: true }),
+      actor: text({ default: 'customer' }),  // 'customer' | 'system' | 'admin'
+      type: text({ required: true }),
+      summary: text({ nullable: true }),
+      metadata: jsonb({ default: {} }),
+      created_at: ts(),
+    },
+    indexes: [
+      { name: 'ai_agent_task_events_task_idx', columns: ['task_id'] },
+    ],
+  },
+
+  // -------------------------------------------------------------------------
   // Tools center
   // -------------------------------------------------------------------------
   tools_history: {
