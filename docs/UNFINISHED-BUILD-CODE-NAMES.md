@@ -227,9 +227,12 @@ one.
 
 - **External payment webhook pipeline (Phase 5D)** — `src/routes/webhooks.ts`,
   `src/services/webhook-service.ts`, `src/payments/{stripe,paypal,paystack,sandbox}-gateway.ts`:
-  **NOT EXECUTED IN PRODUCTION, NOT DEPLOYED.** Live-gateway verification never performed.
-- **Migrations `0023`, `0024`, `0025`, `0041`** — prepared and tested only; held in
-  `QUARANTINED_MIGRATIONS`, never run against production.
+  **NOT EXECUTED IN PRODUCTION, NOT DEPLOYED.** Live-gateway verification never performed; go-live
+  gated by `docs/WEBHOOK_PIPELINE_UNFREEZE_RUNBOOK.md` Steps 0–4.
+- **Migrations `0023`, `0024`, `0025`, `0041`** — **quarantine lifted in code 2026-12-22**
+  (owner-directed frozen-set review; see `docs/UNFINISHED-BUILD-CODE-NAME-LIST.md` completion log).
+  `QUARANTINED_MIGRATIONS` is empty (machinery retained and re-pinned); the review executed nothing
+  against any production database.
 
 ### 2b-ii. Closed 2026-11-13 — SSL issuance was writing a certificate it never obtained
 

@@ -1,7 +1,15 @@
 # Webhook pipeline & quarantined migrations — unfreeze runbook
 
-**Status of this document: PREPARATION ONLY. It authorizes nothing.**
-The standing restriction remains in force until the owner performs step 0 below:
+**Status of this document: PREPARATION ONLY for execution. It authorizes nothing by itself.**
+**Updated 2026-12-22:** the standing restriction quoted below was lifted *in code* by owner-directed
+frozen-set review (`docs/NODE_PLATFORM_STATUS.md`, §Frozen-set review) — `QUARANTINED_MIGRATIONS`
+is now empty, so a confirmed production `migrate up` applies 0023/0024/0025/0041 like any other
+migration, and `AUTHORIZED_MIGRATIONS` is no longer needed for them. The lift executed nothing
+against any real database. Steps 0–4 below remain the governing procedure for the two things that
+are still frozen: **executing the chain against a real (staging, then production) database**, and
+**taking the webhook pipeline live with real gateways** (live verification has still never been
+performed). Step 0's written owner authorization — naming the target database — is still required
+before either.
 
 > "Migrations 0023, 0024, 0025, and 0041: Prepared and tested migration artifacts only. **NOT
 > authorized for production execution**; do not run against any production database until
@@ -21,16 +29,19 @@ nothing in this runbook is invented; every command below is read from `database/
 
 | Artifact | Content | Quarantine rule in `database/migrate.ts` |
 |---|---|---|
-| `0023_enforce_billing_invariants.sql` | Billing invariants B1–B5 (currency/user/amount agreement between `payments`, `billing_ledger` and `invoices`, and invoice↔order agreement) enforced by BEFORE INSERT/UPDATE triggers — historical data is not scanned | standalone; no dependents |
-| `0024_create_webhook_events.sql` | The Phase 5D webhook event ledger (`webhook_events`) + `auth_audit_log` extension | standalone; no dependents |
-| `0025_extend_auth_audit_log_for_admin_billing.sql` | Admin billing audit extension | standalone; no dependents |
-| `0041_create_os_catalog_and_server_provisioning.sql` | OS catalog + server provisioning tables; extends `servers`, `deployments` | **dependents: 0042, 0043, 0047, 0048, 0049, 0051, 0052, 0054, 0056, 0059** — production cannot progress past 0040 until 0041 is authorized, and authorizing it unblocks the whole chain |
+| `0023_enforce_billing_invariants.sql` | Billing invariants B1–B5 (currency/user/amount agreement between `payments`, `billing_ledger` and `invoices`, and invoice↔order agreement) enforced by BEFORE INSERT/UPDATE triggers — historical data is not scanned | **lifted 2026-12-22** (was: standalone; no dependents) |
+| `0024_create_webhook_events.sql` | The Phase 5D webhook event ledger (`webhook_events`) + `auth_audit_log` extension | **lifted 2026-12-22** (was: standalone; no dependents) |
+| `0025_extend_auth_audit_log_for_admin_billing.sql` | Admin billing audit extension + `orders.payment_status` widening to varchar(20) (load-bearing: partial refunds write the 18-char `partially_refunded`) | **lifted 2026-12-22** (was: standalone; no dependents) |
+| `0041_create_os_catalog_and_server_provisioning.sql` | OS catalog + server provisioning tables; extends `servers`, `deployments` | **lifted 2026-12-22** (was: dependents 0042, 0043, 0047, 0048, 0049, 0051, 0052, 0054, 0056, 0059 — production could not progress past 0040) |
 
-Enforcement is in code, not prose: on a production run (`NODE_ENV=production`), standalone
-quarantined migrations are skipped and reported, and a run that would leave a dependent migration
-pending refuses **before any DDL** (`tests/integration/migration-quarantine.test.ts`, 8 tests).
-The only override is explicit, per-run: `AUTHORIZED_MIGRATIONS=<versions>` plus `--yes`
-(or `CONFIRM_MIGRATION=yes`).
+Enforcement was in code, not prose, and the machinery remains: on a production run
+(`NODE_ENV=production`), any entry present in `QUARANTINED_MIGRATIONS` is skipped and reported,
+and a run that would leave a dependent migration pending refuses **before any DDL**
+(`tests/integration/migration-quarantine.test.ts` pins both the now-empty set and, via a temporarily
+injected entry, those behaviours). The override for any future entry is explicit, per-run:
+`AUTHORIZED_MIGRATIONS=<versions>` plus `--yes` (or `CONFIRM_MIGRATION=yes`). For the four artifacts
+above no authorization env var is needed any more — but `--yes` confirmation and a verified backup
+still are, for every production run.
 
 The pipeline itself is code-complete and fail-closed while frozen:
 
@@ -61,9 +72,9 @@ The pipeline itself is code-complete and fail-closed while frozen:
 
 ## Step 1 — Pre-flight on the target database (read-only)
 
-1. `migrate status` / `migrate verify` — confirm the highest applied version (production is
-   expected to sit at 0040 with the quarantined artifacts pending) and that no checksum drift is
-   reported.
+1. `migrate status` / `migrate verify` — confirm the highest applied version and the pending set
+   (a database that stopped under the old quarantine is expected at 0040 with 0023/0024/0025/0041
+   pending), and that no checksum drift is reported.
 2. **Know what 0023 does and does not do.** It installs BEFORE INSERT/UPDATE **triggers** on
    `invoices`, `payments` and `billing_ledger` — not CHECK constraints. Triggers never scan
    historical data, so the migration applies cleanly even when past rows violate an invariant; the
@@ -106,12 +117,14 @@ WHERE l.invoice_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.
 
 ```bash
 NODE_ENV=production \
-AUTHORIZED_MIGRATIONS=0023,0024,0025,0041 \
 node dist/database/migrate.js up --yes
 ```
 
-- Authorize only what step 0 named; the runner applies the rest of the pending chain normally and
-  reports anything still quarantined.
+- Since the 2026-12-22 lift, no `AUTHORIZED_MIGRATIONS` is needed for 0023/0024/0025/0041 — a
+  confirmed run applies the pending chain normally. Authorize only what step 0 named: if step 0
+  named fewer than all four, stop — the runner has no per-version hold for them any more, so a
+  partial authorization now means not running the migration at all until the rest is authorized.
+  (The env var remains supported for any future quarantined entry.)
 - Then `node dist/database/migrate.js verify` — every applied file's checksum must match.
 - Repeat step 1.3's six read-only queries on the migrated database (0023's triggers change no data,
   so the answers must be unchanged — all zero) and re-run step 1.4's probes (**49/49** and

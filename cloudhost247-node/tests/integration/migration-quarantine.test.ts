@@ -4,16 +4,29 @@ import path from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { PgliteClient } from '../../database/db-client';
-import { QUARANTINED_MIGRATIONS, migrateUp, status } from '../../database/migrate';
+import { QUARANTINED_MIGRATIONS, migrateUp, status, type QuarantinedMigrationRule } from '../../database/migrate';
 
 /**
- * The standing restriction in docs/NODE_PLATFORM_STATUS.md holds four migration artifacts back from
- * production execution. These tests pin that the hold is real, reported, and cannot be reversed
- * silently — while leaving non-production environments (local, CI, tests) untouched.
+ * The standing restriction that held 0023/0024/0025/0041 back from production execution was LIFTED
+ * IN CODE on 2026-12-22 by owner-directed frozen-set review (docs/NODE_PLATFORM_STATUS.md,
+ * "Frozen-set review"). These tests pin both halves of that decision:
+ *
+ *  - the lift itself: the quarantine set is empty ON PURPOSE (a recorded decision, not an
+ *    oversight — re-adding an entry must be a deliberate act that also updates this file), a
+ *    confirmed production run applies the full chain including the four formerly-held artifacts,
+ *    and the documentation records the same decision, so code and doc cannot drift apart silently;
+ *  - the machinery: if an entry is ever added back, production runs still skip standalone
+ *    artifacts, refuse the whole run before any DDL when a dependent migration is pending, apply
+ *    an entry only under explicit per-run authorization, and `migrate status` marks it. Those
+ *    behaviours are exercised by temporarily injecting an entry into the exported map (and always
+ *    removing it afterwards), because with an honestly-empty set they would otherwise be dead code
+ *    that nothing verifies.
+ *
+ * Non-production environments (tests, local, previews) are unaffected throughout.
  */
-const STANDING_RESTRICTION = ['0023', '0024', '0025', '0041'];
+const FORMERLY_QUARANTINED = ['0023', '0024', '0025', '0041'];
 
-describe('production migration quarantine (standing restriction)', () => {
+describe('production migration quarantine — lifted 2026-12-22, machinery retained', () => {
   let db: PGlite;
 
   beforeEach(async () => {
@@ -24,123 +37,172 @@ describe('production migration quarantine (standing restriction)', () => {
     await db.close();
   });
 
-  it('quarantines exactly the migrations named by the standing restriction, each with a reason', () => {
-    expect(Object.keys(QUARANTINED_MIGRATIONS).sort()).toEqual(STANDING_RESTRICTION);
-    for (const version of STANDING_RESTRICTION) {
-      const rule = QUARANTINED_MIGRATIONS[version];
-      expect(rule, version).toBeDefined();
-      expect(rule!.reason).toMatch(/NOT authorized for production execution/i);
-    }
-    // 0041 creates tables that later migrations build on, so it declares dependents.
-    expect(QUARANTINED_MIGRATIONS['0041']!.dependents.length).toBeGreaterThan(0);
+  it('holds no migration back from production: the empty set is the recorded 2026-12-22 decision', () => {
+    expect(Object.keys(QUARANTINED_MIGRATIONS)).toEqual([]);
   });
 
-  it('matches the list written in docs/NODE_PLATFORM_STATUS.md', () => {
+  it('matches the decision recorded in docs/NODE_PLATFORM_STATUS.md', () => {
     const docPath = path.resolve(process.cwd(), '..', 'docs', 'NODE_PLATFORM_STATUS.md');
     const doc = readFileSync(docPath, 'utf8');
-    const line = doc.split('\n').find((entry) => entry.includes('NOT authorized for production execution'));
-    expect(line, 'standing-restriction line').toBeDefined();
-    const named = line!.match(/\b00\d{2}\b/g) ?? [];
-    expect([...new Set(named)].sort()).toEqual(STANDING_RESTRICTION);
-  });
-
-  it('applies every migration in non-production environments — tests and local are unaffected', async () => {
-    const client = new PgliteClient(db);
-    const result = await migrateUp(client, { isProduction: false });
-
-    expect(result.quarantined).toBeUndefined();
-    for (const version of STANDING_RESTRICTION) {
-      expect(result.applied.some((name) => name.startsWith(version)), version).toBe(true);
+    const at = doc.indexOf('## Frozen-set review');
+    expect(at, 'the Frozen-set review section heading').toBeGreaterThan(-1);
+    const section = doc.slice(at, at + 6000);
+    for (const version of FORMERLY_QUARANTINED) {
+      expect(section, version).toContain(version);
     }
-    // The webhook ledger is genuinely created when the artifact is allowed to run.
-    const ledger = await db.query<{ present: boolean }>(
-      `SELECT to_regclass('public.webhook_events') IS NOT NULL AS present`
-    );
-    expect(ledger.rows[0]!.present).toBe(true);
+    expect(section).toMatch(/lifted/i);
   });
 
-  it('refuses a production run whole, before any DDL, when a dependent migration is pending', async () => {
+  it('applies the full chain in a confirmed production run, including the four formerly-held artifacts', async () => {
     const client = new PgliteClient(db);
     const result = await migrateUp(client, { isProduction: true, confirmedForProduction: true });
 
-    expect(result.applied).toEqual([]);
-    expect(result.skippedReason).toContain('Refusing to migrate production');
-    expect(result.skippedReason).toContain('0041');
-    expect(result.skippedReason).toContain('0042');
-    expect(result.skippedReason).toContain('AUTHORIZED_MIGRATIONS=0041');
-    expect(result.quarantined?.map((entry) => entry.version).sort()).toEqual(STANDING_RESTRICTION);
-
-    // Nothing was applied: no application schema at all, not just the quarantined artifacts.
-    const tables = await db.query<{ present: boolean }>(
-      `SELECT to_regclass('public.webhook_events') IS NOT NULL AS present`
-    );
-    expect(tables.rows[0]!.present).toBe(false);
-    const core = await db.query<{ present: boolean }>(
-      `SELECT to_regclass('public.users') IS NOT NULL AS present`
-    );
-    expect(core.rows[0]!.present).toBe(false);
-  });
-
-  it('applies the quarantined artifacts only when the operator authorizes those versions for the run', async () => {
-    const client = new PgliteClient(db);
-    const result = await migrateUp(client, {
-      isProduction: true,
-      confirmedForProduction: true,
-      authorizedQuarantined: [...STANDING_RESTRICTION],
-    });
-
     expect(result.quarantined).toBeUndefined();
     expect(result.skippedReason).toBeUndefined();
-    for (const version of STANDING_RESTRICTION) {
+    for (const version of FORMERLY_QUARANTINED) {
       expect(result.applied.some((name) => name.startsWith(version)), version).toBe(true);
     }
+
+    // 0024's ledger table exists, 0041's provisioning tables exist, and 0023's three billing
+    // invariant triggers are installed — the artifacts really ran, not merely appear in a list.
+    const tables = await db.query<{ webhook: boolean; osCatalog: boolean; provisioning: boolean }>(
+      `SELECT to_regclass('public.webhook_events') IS NOT NULL AS webhook,
+              to_regclass('public.operating_systems') IS NOT NULL AS "osCatalog",
+              to_regclass('public.provisioning_jobs') IS NOT NULL AS provisioning`
+    );
+    expect(tables.rows[0]).toEqual({ webhook: true, osCatalog: true, provisioning: true });
+
+    const triggers = await db.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM pg_trigger
+       WHERE tgname IN ('invoices_validate_invariants', 'payments_validate_invariants', 'billing_ledger_validate_invariants')
+         AND NOT tgisinternal`
+    );
+    expect(triggers.rows[0]!.n).toBe(3);
   });
 
-  it('skips a standalone quarantined artifact and still applies the rest of the production run', async () => {
-    const dir = mkdtempSync(path.join(tmpdir(), 'ch247-migrations-'));
-    try {
-      writeFileSync(path.join(dir, '0024_create_webhook_events.sql'), 'CREATE TABLE probe_0024 (id int);');
-      writeFileSync(path.join(dir, '0060_create_totp_mfa.sql'), 'CREATE TABLE probe_0060 (id int);');
-
-      const client = new PgliteClient(db);
-      const result = await migrateUp(
-        client,
-        { isProduction: true, confirmedForProduction: true },
-        dir
-      );
-
-      expect(result.applied).toEqual(['0060_create_totp_mfa.sql']);
-      expect(result.quarantined?.map((entry) => entry.version)).toEqual(['0024']);
-      expect(result.skippedReason).toBeUndefined();
-
-      // The quarantined artifact really was not executed; the unrelated one was.
-      const probes = await db.query<{ quarantine_ran: boolean; later_ran: boolean }>(
-        `SELECT to_regclass('public.probe_0024') IS NOT NULL AS quarantine_ran,
-                to_regclass('public.probe_0060') IS NOT NULL AS later_ran`
-      );
-      expect(probes.rows[0]).toEqual({ quarantine_ran: false, later_ran: true });
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it('still requires explicit production confirmation before it can refuse or apply anything', async () => {
+  it('still requires explicit production confirmation before applying anything', async () => {
     const client = new PgliteClient(db);
     const result = await migrateUp(client, { isProduction: true });
     expect(result.applied).toEqual([]);
     expect(result.skippedReason).toMatch(/requires explicit confirmation/i);
   });
 
-  it('marks quarantined migrations in status output, applied or not', async () => {
+  it('marks nothing quarantined in status output while the set is empty', async () => {
     const client = new PgliteClient(db);
     const rows = await status(client);
-    const quarantinedRows = rows.filter((row) => row.quarantined);
-    expect(quarantinedRows.map((row) => row.version).sort()).toEqual(STANDING_RESTRICTION);
-    for (const row of quarantinedRows) {
-      expect(row.quarantineReason).toMatch(/NOT authorized for production execution/i);
+    expect(rows.filter((row) => row.quarantined)).toEqual([]);
+    for (const version of FORMERLY_QUARANTINED) {
+      const row = rows.find((entry) => entry.version === version);
+      expect(row, version).toBeDefined();
+      expect(row!.quarantined).toBe(false);
+      expect(row!.quarantineReason).toBeNull();
     }
-    const normal = rows.find((row) => row.version === '0001');
-    expect(normal?.quarantined).toBe(false);
-    expect(normal?.quarantineReason).toBeNull();
+  });
+
+  // --- the machinery, exercised against a temporarily injected entry ---------------------------
+
+  /** Runs `fn` with one quarantine entry injected into the exported map, always removed after. */
+  async function withInjectedRule<T>(rule: QuarantinedMigrationRule, fn: () => Promise<T>): Promise<T> {
+    QUARANTINED_MIGRATIONS['0024'] = rule;
+    try {
+      return await fn();
+    } finally {
+      delete QUARANTINED_MIGRATIONS['0024'];
+    }
+  }
+
+  function probeDir(): string {
+    const dir = mkdtempSync(path.join(tmpdir(), 'ch247-migrations-'));
+    writeFileSync(path.join(dir, '0024_create_webhook_events.sql'), 'CREATE TABLE probe_0024 (id int);');
+    writeFileSync(path.join(dir, '0060_create_totp_mfa.sql'), 'CREATE TABLE probe_0060 (id int);');
+    return dir;
+  }
+
+  it('skips a standalone quarantined artifact and still applies the rest of a production run', async () => {
+    const dir = probeDir();
+    try {
+      const client = new PgliteClient(db);
+      await withInjectedRule({ reason: 'injected test hold — NOT authorized for production execution', dependents: [] }, async () => {
+        const result = await migrateUp(client, { isProduction: true, confirmedForProduction: true }, dir);
+        expect(result.applied).toEqual(['0060_create_totp_mfa.sql']);
+        expect(result.quarantined?.map((entry) => entry.version)).toEqual(['0024']);
+        expect(result.skippedReason).toBeUndefined();
+      });
+
+      const probes = await db.query<{ held: boolean; later: boolean }>(
+        `SELECT to_regclass('public.probe_0024') IS NOT NULL AS held,
+                to_regclass('public.probe_0060') IS NOT NULL AS later`
+      );
+      expect(probes.rows[0]).toEqual({ held: false, later: true });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses a production run whole, before any DDL, when a dependent migration is pending', async () => {
+    const dir = probeDir();
+    try {
+      const client = new PgliteClient(db);
+      await withInjectedRule(
+        { reason: 'injected test hold — NOT authorized for production execution', dependents: ['0060'] },
+        async () => {
+          const result = await migrateUp(client, { isProduction: true, confirmedForProduction: true }, dir);
+          expect(result.applied).toEqual([]);
+          expect(result.skippedReason).toContain('Refusing to migrate production');
+          expect(result.skippedReason).toContain('0024');
+          expect(result.skippedReason).toContain('0060');
+          expect(result.skippedReason).toContain('AUTHORIZED_MIGRATIONS=0024');
+          expect(result.quarantined?.map((entry) => entry.version)).toEqual(['0024']);
+        }
+      );
+
+      const probes = await db.query<{ held: boolean; later: boolean }>(
+        `SELECT to_regclass('public.probe_0024') IS NOT NULL AS held,
+                to_regclass('public.probe_0060') IS NOT NULL AS later`
+      );
+      expect(probes.rows[0]).toEqual({ held: false, later: false });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('applies a held artifact only when the operator authorizes that version for the run', async () => {
+    const dir = probeDir();
+    try {
+      const client = new PgliteClient(db);
+      await withInjectedRule(
+        { reason: 'injected test hold — NOT authorized for production execution', dependents: ['0060'] },
+        async () => {
+          const result = await migrateUp(
+            client,
+            { isProduction: true, confirmedForProduction: true, authorizedQuarantined: ['0024'] },
+            dir
+          );
+          expect(result.applied).toEqual(['0024_create_webhook_events.sql', '0060_create_totp_mfa.sql']);
+          expect(result.quarantined).toBeUndefined();
+          expect(result.skippedReason).toBeUndefined();
+        }
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('marks an injected entry in status output, applied or not', async () => {
+    const dir = probeDir();
+    try {
+      const client = new PgliteClient(db);
+      await withInjectedRule({ reason: 'injected test hold — NOT authorized for production execution', dependents: [] }, async () => {
+        const rows = await status(client, dir);
+        const held = rows.find((row) => row.version === '0024');
+        expect(held?.quarantined).toBe(true);
+        expect(held?.quarantineReason).toMatch(/NOT authorized for production execution/i);
+        const normal = rows.find((row) => row.version === '0060');
+        expect(normal?.quarantined).toBe(false);
+        expect(normal?.quarantineReason).toBeNull();
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

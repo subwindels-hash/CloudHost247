@@ -101,6 +101,37 @@ HAVING COALESCE(sum(l.amount), 0) > i.total_amount
 ORDER BY i.invoice_number;
 \echo '    (no rows = no invoice is recorded as over-paid)'
 
+\echo ''
+\echo '--- 7. PRE-FLIGHT for migration 0023: billing-invariant violations (B1-B5) ---'
+\echo '    Migration 0023 installs triggers; it does not scan or fix history. Any NON-ZERO count'
+\echo '    below is a row that cannot be UPDATEd once the triggers are installed (a refund or status'
+\echo '    change on it would fail) until reconciled. All six counts must be 0 before the production'
+\echo '    upgrade. Requires the Phase 5 tables (§1). Added 2026-12-22 with the frozen-set review;'
+\echo '    queries mirror docs/WEBHOOK_PIPELINE_UNFREEZE_RUNBOOK.md Step 1.3.'
+SELECT 'B5  invoice<->order field mismatch' AS invariant, count(*) AS violating_rows
+FROM invoices i JOIN orders o ON o.id = i.order_id
+WHERE i.user_id <> o.user_id OR i.currency <> o.currency
+   OR i.subtotal_amount <> o.subtotal_amount OR i.discount_amount <> o.discount_amount
+   OR i.tax_amount <> o.tax_amount OR i.total_amount <> o.total_amount
+UNION ALL
+SELECT 'B5  invoice without parent order', count(*) FROM invoices i
+WHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.id = i.order_id)
+UNION ALL
+SELECT 'B1/B2/B4  payment<->invoice mismatch or overpay', count(*) FROM payments p
+JOIN invoices i ON i.id = p.invoice_id
+WHERE p.user_id <> i.user_id OR p.currency <> i.currency OR p.amount > i.total_amount
+UNION ALL
+SELECT 'B1/B2  payment without parent invoice', count(*) FROM payments p
+WHERE NOT EXISTS (SELECT 1 FROM invoices i WHERE i.id = p.invoice_id)
+UNION ALL
+SELECT 'B3  ledger<->invoice user/currency mismatch', count(*) FROM billing_ledger l
+JOIN invoices i ON i.id = l.invoice_id
+WHERE l.user_id <> i.user_id OR l.currency <> i.currency
+UNION ALL
+SELECT 'B3  ledger entry without parent invoice', count(*) FROM billing_ledger l
+WHERE l.invoice_id IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.id = l.invoice_id);
+
 COMMIT;
 
 -- ============================================================================
@@ -122,4 +153,13 @@ COMMIT;
 --   Section 5 or 6 returns ANY row
 --     -> The double-credit defect has already fired in production. Report this
 --        before applying any code change.
+--
+--   Section 7 counts are all zero
+--     -> No billing-invariant violations exist, so migration 0023's triggers will not block
+--        future writes to existing rows. Safe to proceed with the production upgrade.
+--
+--   Section 7 shows ANY non-zero count
+--     -> Those rows violate invariants B1-B5 and cannot be UPDATEd once 0023 is installed.
+--        Reconcile them (compensating entries / corrected data — never delete ledger history)
+--        BEFORE the production upgrade. See docs/WEBHOOK_PIPELINE_UNFREEZE_RUNBOOK.md Step 1.
 -- ============================================================================
