@@ -601,4 +601,4 @@ function register(router, deps) {
   }));
 }
 
-module.exports = { name, register };
+module.exports = { name, register, getOrCreateCart, resolvePlan };

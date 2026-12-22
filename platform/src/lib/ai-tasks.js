@@ -37,6 +37,7 @@ const { uuidv7 } = require('./ids');
 const {
   searchKnowledge, listInvoices, listCustomerSubscriptions, listExpiringDomains,
 } = require('./ai-copilot-data');
+const { findCatalogOptions, checkDomainAvailability, SALES_KINDS } = require('./ai-sales');
 
 const TASK_STATUSES = [
   'UNDERSTANDING', 'INFORMATION_GATHERING', 'AWAITING_INFORMATION', 'AVAILABILITY_CHECK',
@@ -76,8 +77,8 @@ function canTransition(from, to) {
  * control plane never silently makes an agent customer-reachable.
  */
 const AGENTS = Object.freeze({
-  'sales.agent': { name: 'Sales Agent', customerFacing: true, tools: ['knowledge.search'] },
-  'purchasing.agent': { name: 'Purchasing Agent', customerFacing: true, tools: ['knowledge.search'] },
+  'sales.agent': { name: 'Sales Agent', customerFacing: true, tools: ['knowledge.search', 'catalog.options', 'domain.check'] },
+  'purchasing.agent': { name: 'Purchasing Agent', customerFacing: true, tools: ['knowledge.search', 'catalog.options', 'domain.check'] },
   'account.agent': {
     name: 'Account Agent',
     customerFacing: true,
@@ -106,6 +107,26 @@ const TOOLS = Object.freeze({
     kind: 'read',
     // Scoped by userId in the data layer: a customer sees only their own domains.
     run: (store, { userId, params }) => listExpiringDomains(store, { userId, days: params.days }),
+  },
+  'catalog.options': {
+    kind: 'read',
+    // Live catalog only — active products/plans with published pricing. Whatever the
+    // catalog does not contain simply is not offered; nothing is priced by invention.
+    run: async (store, { params }) => {
+      if (!SALES_KINDS.includes(params.kind)) return { status: 'failed', error: 'invalid_kind' };
+      const options = await findCatalogOptions(store, params.kind, { cycle: params.cycle || null });
+      return { status: 'executed', data: { kind: params.kind, options } };
+    },
+  },
+  'domain.check': {
+    kind: 'read',
+    // The platform's real availability path (connected registrar, else RDAP registry).
+    // 'unknown' is returned as 'unknown' — a failed lookup is never dressed as available.
+    run: async (store, { params }) => {
+      const data = await checkDomainAvailability(store, params.domain);
+      if (!data) return { status: 'failed', error: 'invalid_domain' };
+      return { status: 'executed', data };
+    },
   },
 });
 

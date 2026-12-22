@@ -308,6 +308,9 @@ function register(router, deps) {
       query: String(rawParams.query ?? '').slice(0, 200),
       limit: clampInt(rawParams.limit, 3, 1, 10),
       days: clampInt(rawParams.days, 30, 1, 365),
+      kind: String(rawParams.kind ?? '').slice(0, 20),
+      cycle: String(rawParams.cycle ?? '').slice(0, 20),
+      domain: String(rawParams.domain ?? '').slice(0, 253),
     };
 
     const result = await runAgentTool(store, {
