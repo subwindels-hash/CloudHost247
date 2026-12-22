@@ -132,6 +132,15 @@ const envSchema = v.object({
   // production so a misconfigured prod host cannot mint "paid" invoices.
   SANDBOX_PAYMENTS: boolSchema.default('true'),
 
+  // --- SMS activation providers (optional) ---
+  // HeroSMS virtual numbers for receiving SMS codes (src/lib/sms-providers/). The key enables
+  // spending from the provider wallet (buying numbers), so it is sender-side only: unset means
+  // every provider call refuses by name. Base URLs default to the provider's documented hosts
+  // and exist for tests/proxies.
+  HERO_SMS_API_KEY: v.string().min(8).optional(),
+  HERO_SMS_BASE_URL: v.string().max(300).optional(),
+  HERO_SMS_ACCOUNT_BASE_URL: v.string().max(300).optional(),
+
   // --- passkeys / WebAuthn (optional) ---
   // Origins the browser may complete a ceremony on, in addition to APP_URL's own origin (for
   // example `https://www.example.com` when APP_URL is the apex). Comma-separated, exact matches
