@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { adminApi, describeError } from '../lib/api.js';
 import { formatMoney, formatDate, humanizeStatus, statusClass } from '../lib/format.js';
 
-const STATUSES = ['', 'unpaid', 'paid', 'refunded', 'void', 'cancelled'];
+const STATUSES = ['', 'unpaid', 'paid', 'partially_refunded', 'refunded', 'void', 'cancelled'];
 
 /**
  * Admin billing: global invoices with the money position beside them.
@@ -11,11 +11,14 @@ const STATUSES = ['', 'unpaid', 'paid', 'refunded', 'void', 'cancelled'];
  * Reconciliation is the ledger's own arithmetic (charges vs payments vs refunds vs credits per
  * currency) — never a restatement of mutable invoice fields.
  */
+const PAGE_SIZE = 100;
+
 export default function AdminBillingPage() {
   const [invoices, setInvoices] = useState(null);
   const [total, setTotal] = useState(0);
   const [status, setStatus] = useState('');
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
   const [recon, setRecon] = useState(null);
   const [error, setError] = useState('');
 
@@ -23,7 +26,7 @@ export default function AdminBillingPage() {
     setError('');
     try {
       const [list, rec] = await Promise.all([
-        adminApi.adminInvoices(params),
+        adminApi.adminInvoices({ limit: PAGE_SIZE, ...params }),
         adminApi.adminReconciliation(),
       ]);
       setInvoices(list.invoices ?? []);
@@ -35,12 +38,25 @@ export default function AdminBillingPage() {
     }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load({ page: 1 }); }, [load]);
 
-  const applyFilters = (nextStatus = status) => load({
+  const filterParams = (nextStatus = status, nextPage = 1) => ({
     ...(nextStatus ? { status: nextStatus } : {}),
     ...(search.trim() ? { search: search.trim() } : {}),
+    page: nextPage,
   });
+
+  const applyFilters = (nextStatus = status) => {
+    setPage(1);
+    load(filterParams(nextStatus, 1));
+  };
+
+  const goToPage = (nextPage) => {
+    setPage(nextPage);
+    load(filterParams(status, nextPage));
+  };
+
+  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   return (
     <div className="page">
@@ -57,13 +73,25 @@ export default function AdminBillingPage() {
       {recon && (
         <section className="card">
           <h2>Money position (USD)</h2>
-          <dl className="detail-list">
-            <dt>Charges</dt><dd>{formatMoney(recon.charges)}</dd>
-            <dt>Payments</dt><dd>{formatMoney(recon.payments)}</dd>
-            <dt>Refunds</dt><dd>{formatMoney(recon.refunds)}</dd>
-            <dt>Credits</dt><dd>{formatMoney(recon.credits)}</dd>
-            <dt>Outstanding</dt><dd><strong>{formatMoney(recon.outstanding)}</strong></dd>
-          </dl>
+          <div className="summary-grid">
+            <div className="card summary-card">
+              <span className="summary-label">Total billed</span>
+              <span className="summary-value">{formatMoney(recon.charges)}</span>
+            </div>
+            <div className="card summary-card">
+              <span className="summary-label">Total collected</span>
+              <span className="summary-value">{formatMoney(recon.payments)}</span>
+            </div>
+            <div className="card summary-card">
+              <span className="summary-label">Total outstanding</span>
+              <span className="summary-value">{formatMoney(recon.outstanding)}</span>
+            </div>
+            <div className="card summary-card">
+              <span className="summary-label">Total refunded</span>
+              <span className="summary-value">{formatMoney(recon.refunds)}</span>
+            </div>
+          </div>
+          <p className="muted">Credits {formatMoney(recon.credits)}.</p>
           {Object.keys(recon.otherCurrencies ?? {}).length > 0 && (
             <p className="muted">Other currencies: {Object.entries(recon.otherCurrencies).map(([code, t]) => `${code} outstanding ${t.outstanding}`).join(' · ')}</p>
           )}
@@ -102,6 +130,7 @@ export default function AdminBillingPage() {
               <thead>
                 <tr>
                   <th scope="col">Number</th>
+                  <th scope="col">Order</th>
                   <th scope="col">Customer</th>
                   <th scope="col">Total</th>
                   <th scope="col">Paid</th>
@@ -114,6 +143,7 @@ export default function AdminBillingPage() {
                 {invoices.map((inv) => (
                   <tr key={inv.id}>
                     <td><strong>{inv.number}</strong></td>
+                    <td>{inv.orderNumber ?? '—'}</td>
                     <td>{inv.userEmail ?? inv.userId}</td>
                     <td>{formatMoney(inv.total, inv.currency)}</td>
                     <td>{formatMoney(inv.amountPaid ?? 0, inv.currency)}</td>
@@ -124,6 +154,13 @@ export default function AdminBillingPage() {
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+        {pageCount > 1 && (
+          <div className="row">
+            <button className="btn btn-ghost" type="button" disabled={page <= 1} onClick={() => goToPage(page - 1)}>Previous</button>
+            <span className="muted">Page {page} of {pageCount}</span>
+            <button className="btn btn-ghost" type="button" disabled={page >= pageCount} onClick={() => goToPage(page + 1)}>Next</button>
           </div>
         )}
       </section>
