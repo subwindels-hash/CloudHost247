@@ -98,7 +98,7 @@
       "title": "VPS deployment (Ubuntu 24.04)",
       "summary": "Target: a plain Linux VPS running Ubuntu 24.04 LTS (noble) with root access. This is the only supported deployment target. The cPanel/Passenger path was retired on 2026-11-15 (see Appendix B).",
       "source": "docs/VPS_DEPLOYMENT.md",
-      "bytes": 31165
+      "bytes": 31559
     },
     {
       "slug": "passkey",
