@@ -210,7 +210,12 @@ export function createCpanelAdapter(options: CpanelAdapterOptions): DeploymentAd
     },
 
     async restartApplication(): Promise<DeploymentOperationResult> {
-      // No per-account restart exists in WHM/UAPI. A silent success here would be a lie.
+      // Refused — re-verified 2026-12-22. cPanel v138 UAPI does have WebApp::restart, but only
+      // for apps registered in cPanel's WebApp system; this adapter provisions hosting accounts
+      // (spec §35) and creates no WebApp registrations, so there is no app process to restart —
+      // WordPress/PHP under Apache has no per-account process. WHM restartservice restarts whole
+      // system services (httpd, php-fpm) for every account on the server: wrong blast radius for
+      // one project's restart. A silent success here would be a lie.
       throw new UnsupportedOperationError('cpanel', 'restartApplication');
     },
 
@@ -253,8 +258,13 @@ export function createCpanelAdapter(options: CpanelAdapterOptions): DeploymentAd
     },
 
     /**
-     * Per-account application logs do not exist on cPanel: the platform cannot read inside the
-     * customer's account. Refused explicitly; the customer's own cPanel is where logs live.
+     * Refused explicitly — re-verified 2026-12-22. cPanel v138 UAPI WebApp::fetch_logs exists,
+     * but only for WebApp-registered apps; this adapter provisions hosting accounts (spec §35)
+     * and creates no WebApp registrations. Account logs (Apache/PHP error logs under the
+     * customer's home) are customer-owned files: pulling them into the platform crosses the
+     * tenancy boundary this adapter otherwise keeps — its in-account UAPI use is the
+     * install/backup/restore operations themselves — and which log file is authoritative varies
+     * by stack. The customer's own cPanel is where logs live.
      */
     async applicationLogs(): Promise<LogsResult> {
       throw new UnsupportedOperationError('cpanel', 'applicationLogs');

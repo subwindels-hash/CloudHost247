@@ -1869,3 +1869,40 @@ sub-phase before the next one begins.
   by a code path that does not record one, have no row, and the API says `recordedOnly: true`.
 - **No browser verification.** The UI was exercised through jsdom contract tests, not a real browser;
   the register row stays `Implemented but not fully verified`.
+
+## Provider-adapter capability audit — every refusal re-verified, none flipped (2026-12-22)
+
+The §1.4 refusal list in `docs/UNFINISHED-BUILD-CODE-NAME-LIST.md` was re-audited end to end
+against provider documentation. **No capability flag flipped and no behaviour changed**: every
+refusal is correct for the API surface its adapter implements. What changed is the accuracy of
+the stated reasons where they had gone stale:
+
+- **Contabo `resize`/`console`/`metrics`** — stand. The only upgrade endpoint purchases add-ons
+  ("currently only firewalling and private network addon is allowed"); plan changes are Control
+  Panel actions. No VNC/console or metrics operation exists in the current API reference.
+- **SolusVM 1 `snapshot`** — stands. The enumerated `api/admin/command.php` vserver actions
+  contain no snapshot verb; snapshots are a SolusVM 2 API surface this adapter does not speak.
+- **Rescue four** — stand. AWS has no native rescue (serial console + root-volume restore are
+  the documented repair paths); DigitalOcean's Recovery ISO is Control-Panel only. Proxmox was
+  re-examined in depth: the PVE API offers only generic cdrom/boot-order config primitives for
+  the manual recovery procedure (operator-supplied ISO, no provider rescue system and no
+  credential semantics to return, and LXC cannot boot an ISO), so assembling a session would
+  invent semantics — refused, with the evidence now in `proxmox-adapter.ts` and
+  `docs/SERVER_PROVISIONING.md`. Virtualizor rescue is Enduser API (`:4083`) only; this adapter
+  authenticates as Admin (`:4085`).
+- **cPanel `restartApplication`/`applicationLogs`** — stand, rationale corrected. UAPI v138 does
+  have `WebApp::restart` and `WebApp::fetch_logs`, but only for apps registered in cPanel's
+  WebApp system; this adapter provisions hosting accounts (spec §35) and creates no WebApp
+  registrations, and WHM `restartservice` is server-wide. The earlier "no per-account restart
+  exists in WHM/UAPI" wording overstated the case; the adapter comments now say precisely why.
+- **Unchanged by design**: Kubernetes backup/restore (`K8S_BACKUP_REQUIRES_VELERO` — Velero is
+  cluster-side and asynchronous; the platform contract needs a retrievable archive), Docker/
+  Kubernetes hosting operations (`HOSTING_REQUIRES_CPANEL_ADAPTER`), mock `console`/`metrics`
+  (a simulator must not invent sessions or telemetry), and `UnavailableNativeProviderAdapter`
+  (fail-closed for undeclared provider kinds).
+- **Verified:** `adapter-capability-matrix` (76), `provider-rescue` (17), `provider-capability-truth`
+  (10), `provider-console-metrics-truth`, `contabo-adapter`, `provider-configuration`,
+  `infrastructure-provider-registry`, `undeclared-adapter-fail-closed`,
+  `deployment-adapter-operations`, `control-panel-adapters` — 206 tests green. The lesson this
+  audit re-confirms is the A23 one in reverse: a refusal is only honest while its evidence is
+  current, so the evidence is now written down where the refusal lives.

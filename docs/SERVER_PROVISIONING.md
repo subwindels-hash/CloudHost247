@@ -278,6 +278,15 @@ Plan/availability metadata: `providerNode`, `providerStorage` (optional), `provi
 
 Capabilities: reinstall, snapshot, resize, console, metrics.
 
+Rescue is refused (capability `false`), re-verified 2026-12-22: the PVE API has no rescue
+operation. Its documented recovery procedure is manual — attach an operator-supplied ISO as
+cdrom (`POST /nodes/{node}/qemu/{vmid}/config` with `ide2: <storage>:iso/<file>,media=cdrom`),
+set `boot: order=ide2`, start, repair from the console, then restore the boot order and delete
+the cdrom. Assembling that from config primitives would require this adapter to invent what it
+cannot know — which ISO, for which guest (LXC cannot boot one at all), and what credentials the
+session should hand back — so, unlike Vultr's documented public-ISO attach/detach, there is no
+provider rescue system to return. See the refusal comment in `proxmox-adapter.ts`.
+
 QEMU full clone from a template VMID, or LXC from a vztmpl volume. Provider server ids are node/type/vmid.
 
 ### Virtualizor (`virtualizor`)
@@ -295,7 +304,11 @@ Plan/availability metadata: `providerVirtType`, `providerNode` (optional), `prov
 
 Capabilities: reinstall, snapshot, resize, console, metrics.
 
-Admin API. The selected OS template must have cloud-init enabled so the agent, SSH keys and hostname are applied.
+Admin API. Rescue is refused (capability `false`): Virtualizor documents rescue only in the
+**Enduser API** (`POST https://<host>:4083/index.php?act=rescue&svs=<vpsid>` with the VPS
+owner's enduser credentials and a chosen rescue root password), while this adapter
+authenticates against the Admin API on 4085 with master credentials it cannot spend as that
+end user — re-verified 2026-12-22. The selected OS template must have cloud-init enabled so the agent, SSH keys and hostname are applied.
 
 ### SolusVM 1 (`solusvm`)
 
@@ -312,7 +325,10 @@ Plan/availability metadata: `providerVirtType`, `providerClientId`, `providerPla
 
 Capabilities: reinstall, resize, console, metrics.
 
-Admin API v1 (api/admin/command.php). Snapshots are not exposed by SolusVM 1, so `createSnapshot`
+Admin API v1 (api/admin/command.php). Snapshots are not exposed by SolusVM 1 — re-verified
+2026-12-22 against the enumerated admin command set (`vserver-create`, `boot`, `shutdown`,
+`reboot`, `suspend`, `rescue`, `mountiso`, `console`, `info`, … contains no snapshot action;
+snapshots are a SolusVM 2 API surface this adapter does not speak) — so `createSnapshot`
 refuses. Rescue **is** exposed and implemented: `action=vserver-rescue` with `rescueenable`
 (1 = 4.x 64-bit, 2 = 3.x 64-bit, 3 = 3.x 32-bit) or `rescuedisable` on the same admin endpoint,
 returning `{status, statusmsg, password, user, port, ip}`; enabling rescue reboots the VPS (SolusVM
