@@ -9,14 +9,15 @@
 # nothing at all while all harnesses stayed green. This test closes that gap.
 #
 # What it does
-#   1. Proves the refusal is real, by invoking the compiled migration runner
-#      (dist/database/migrate.js) against a fresh database in production mode,
-#      exactly as deploy.sh does.
-#   2. Proves the documented override (AUTHORIZED_MIGRATIONS) makes the whole
-#      schema apply, and that 0041's dependents actually resolve.
-#   3. Proves a second run is a no-op, because deploy.sh reruns it every deploy.
-#   4. Proves deploy.sh reports the quarantine as a quarantine (not "SQL error")
-#      and passes AUTHORIZED_MIGRATIONS through to the migration command.
+#   1. Proves a plain production run applies the whole schema on a fresh
+#      database, by invoking the compiled migration runner
+#      (dist/database/migrate.js) exactly as deploy.sh does. (The quarantine
+#      this used to work around was lifted 2026-12-22; the refuse/authorize
+#      machinery is retained and pinned by migration-quarantine.test.ts.)
+#   2. Proves a second run is a no-op, because deploy.sh reruns it every deploy.
+#   3. Proves deploy.sh would still diagnose a quarantine refusal as a
+#      quarantine (not "SQL error") and forwards AUTHORIZED_MIGRATIONS, should
+#      a rule ever be re-added.
 #   5. Proves the build runs where it can resolve repo-root paths, and that
 #      building anywhere else fails with an explanation.
 #   6. Proves the entrypoint the systemd unit runs (`node dist/src/server.js`)
@@ -56,7 +57,7 @@ if [[ ! -f "${APP}/dist/database/migrate.js" ]] || [[ ! -d "${APP}/node_modules/
 fi
 
 # ---------------------------------------------------------------------------
-# [1]-[3] The runner, against a fresh database in production mode.
+# [1]-[2] The runner, against a fresh database in production mode.
 # ---------------------------------------------------------------------------
 WORK="$(mktemp -d)"
 trap 'rm -rf "${WORK}"' EXIT
@@ -74,35 +75,19 @@ const PROD = { isProduction: true, confirmedForProduction: true };
 (async () => {
   const db = new PGlite();
 
-  // --- 1. As documented before the fix: no authorization.
+  // --- 1. Plain production run on a fresh DB. The quarantine was lifted in
+  // code on 2026-12-22 (frozen-set review), so no override is needed: the
+  // whole schema applies. (Previously this step proved the refusal; the
+  // refuse/authorize machinery itself is pinned by
+  // tests/integration/migration-quarantine.test.ts, which injects a rule.)
   const plain = await migrateUp(new PgliteClient(db), PROD).catch((e) => ({
     applied: [],
     skippedReason: `threw: ${e.message}`,
   }));
-  const refused = (plain.applied || []).length === 0 && Boolean(plain.skippedReason);
-  line(refused ? 'PASS' : 'FAIL', 'production run refuses a fresh DB while 0041 is quarantined');
-  if (refused) {
-    line(/0041/.test(plain.skippedReason) ? 'PASS' : 'FAIL', 'refusal names the quarantined migration 0041');
-    line(/depend on it/.test(plain.skippedReason) ? 'PASS' : 'FAIL', 'refusal explains why it cannot apply a partial set');
-    line(/Nothing was applied/.test(plain.skippedReason) ? 'PASS' : 'FAIL', 'refusal confirms no DDL was executed');
-  }
-
-  // The table count must be zero-ish: refusing means refusing, not "applied 100".
-  const before = await db.query(
-    "SELECT count(*)::int AS n FROM information_schema.tables WHERE table_schema='public'",
-  );
-  line(before.rows[0].n <= 1 ? 'PASS' : 'FAIL', `refusal left the schema untouched (${before.rows[0].n} table(s))`);
-
-  // --- 2. The documented override.
-  let applied = 0;
-  try {
-    const run = await migrateUp(new PgliteClient(db), { ...PROD, authorizedQuarantined: ['0041'] });
-    applied = (run.applied || []).length;
-    line(run.skippedReason ? 'FAIL' : 'PASS', `AUTHORIZED_MIGRATIONS=0041 applies the schema (${applied} migrations)`);
-  } catch (e) {
-    line('FAIL', `authorized migration run threw: ${e.message}`);
-  }
-  line(applied > 90 ? 'PASS' : 'FAIL', `nearly all committed migrations applied (${applied})`);
+  const appliedPlain = (plain.applied || []).length;
+  line(!plain.skippedReason && appliedPlain > 90 ? 'PASS' : 'FAIL',
+    `production run applies the schema on a fresh DB (${appliedPlain} migrations)`);
+  if (plain.skippedReason) line('FAIL', `production run was refused: ${plain.skippedReason}`);
 
   const after = await db.query(
     "SELECT count(*)::int AS n FROM information_schema.tables WHERE table_schema='public'",
@@ -110,8 +95,8 @@ const PROD = { isProduction: true, confirmedForProduction: true };
   const tables = after.rows[0].n;
   line(tables > 200 ? 'PASS' : 'FAIL', `schema materialised (${tables} tables)`);
 
-  // 0041's dependents must genuinely resolve — if the dependents list in
-  // migrate.ts were wrong, the run above would have died on a foreign key.
+  // 0041's dependents must genuinely resolve — if the schema were incomplete,
+  // the run above would have died on a foreign key.
   for (const tbl of ['operating_systems', 'server_product_configurations']) {
     const r = await db.query(
       `SELECT count(*)::int AS n FROM information_schema.tables WHERE table_schema='public' AND table_name=$1`,
@@ -120,7 +105,9 @@ const PROD = { isProduction: true, confirmedForProduction: true };
     line(r.rows[0].n === 1 ? 'PASS' : 'SKIP', `0041 dependent table "${tbl}" exists (${r.rows[0].n})`);
   }
 
-  // --- 3. deploy.sh reruns `migrate` on every deploy; it must be a no-op.
+  // --- 2. deploy.sh reruns `migrate` on every deploy; it must be a no-op.
+  // (Also proves a stale AUTHORIZED_MIGRATIONS value is accepted harmlessly
+  // now that no quarantine rules exist.)
   try {
     const again = await migrateUp(new PgliteClient(db), { ...PROD, authorizedQuarantined: ['0041'] });
     line((again.applied || []).length === 0 ? 'PASS' : 'FAIL', 'second run applies nothing (deploy.sh is idempotent)');
@@ -144,7 +131,7 @@ while IFS=$'\t' read -r tag msg; do
 done < <(cd "${APP}" && node "${WORK}/runner.cjs" "${APP}" 2>&1 | grep -E '^(PASS|FAIL|SKIP)\b')
 
 # ---------------------------------------------------------------------------
-# [4] deploy.sh must diagnose the refusal and forward the override.
+# [3] deploy.sh must diagnose a refusal and forward the override.
 # ---------------------------------------------------------------------------
 echo
 echo "  deploy.sh migration step"
@@ -206,7 +193,7 @@ STUB
   grep -q 'affect: 0041' <<<"${out}" \
     && pass "the message names 0041 and not its dependents" \
     || fail "the message does not isolate the quarantined id: $(grep -m1 'affect:' <<<"${out}")"
-  grep -q 'AUTHORIZED_MIGRATIONS=0041' <<<"${out}" \
+  grep -q 'AUTHORIZED_MIGRATIONS=<comma-separated versions>' <<<"${out}" \
     && pass "the message tells the operator the exact override to use" \
     || fail "the message does not give a runnable remediation"
   grep -qi 'NOT restarted\|previous build is still live' <<<"${out}" \
@@ -245,7 +232,7 @@ STUB
 fi
 
 # ---------------------------------------------------------------------------
-# [5] The build must run in the repo checkout, not in APP_ROOT.
+# [4] The build must run in the repo checkout, not in APP_ROOT.
 #     cloudhost247-node/'s build writes to ../../modules/... and ../../assets/...,
 #     which are REPO-root paths. /opt/cloudhost247 contains only one subdirectory,
 #     so building there fails before build:server emits any dist/.
@@ -283,7 +270,7 @@ grep -q 'must run in the git checkout' <<<"${BARE_OUT}" \
   || fail "the message does not name the required build location"
 
 # ---------------------------------------------------------------------------
-# [6] The entrypoint systemd actually launches must boot on its own.
+# [5] The entrypoint systemd actually launches must boot on its own.
 #     `node dist/src/server.js` with only the environment the unit provides
 #     (PORT + .env). No Passenger socket, no in-process build.
 # ---------------------------------------------------------------------------

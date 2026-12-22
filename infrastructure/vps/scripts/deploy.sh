@@ -17,8 +17,10 @@
 # Environment overrides:
 #   APP_ROOT=/opt/cloudhost247 SRC_DIR=<repo checkout>
 #   SKIP_BUILD=1 (restart only, no rebuild)
-#   AUTHORIZED_MIGRATIONS=0041  (comma-separated quarantine versions to apply;
-#                               REQUIRED on a fresh database — see below)
+#   AUTHORIZED_MIGRATIONS=0041  (comma-separated quarantine versions to apply
+#                               for this run; the quarantine is currently empty
+#                               — lifted 2026-12-22 — so this is only needed if
+#                               a rule is ever re-added in migrate.ts)
 set -euo pipefail
 
 APP_ROOT="${APP_ROOT:-/opt/cloudhost247}"
@@ -139,12 +141,11 @@ sudo -u "${APP_USER:-cloudhost247}" bash -c "cd ${APP_ROOT} && npm run migrate:s
 sudo -u "${APP_USER:-cloudhost247}" bash -c "cd ${APP_ROOT} && npm run migrate:verify" \
   || die "Migration checksum drift detected. Do NOT continue. Investigate with 'npm run migrate:status' (docs/VPS_DEPLOYMENT.md §9)."
 
-# A production migration run REFUSES to apply anything while a quarantined
-# migration (currently 0041) is pending and has pending dependents — it fails
-# closed before executing any DDL rather than committing a partial upgrade.
-# On a fresh database that is every migration, so the schema would stay empty
-# and the app would serve 503s over a nonexistent schema. Capture the output so
-# the operator gets the real reason instead of "migration failed".
+# The migration quarantine was lifted on 2026-12-22 (frozen-set review), so a
+# production run applies the whole schema. The runner still supports quarantine
+# rules (QUARANTINED_MIGRATIONS in migrate.ts, currently empty): if a rule is
+# ever re-added and blocks this run, capture the output so the operator gets
+# the real reason instead of a bare "migration failed".
 MIGRATE_OUT="$(mktemp)"
 if ! sudo -u "${APP_USER:-cloudhost247}" bash -c "cd ${APP_ROOT} && CONFIRM_MIGRATION=yes ${AUTHORIZED_MIGRATIONS:+AUTHORIZED_MIGRATIONS=${AUTHORIZED_MIGRATIONS}} npm run migrate" 2>&1 | tee "${MIGRATE_OUT}"; then
   if grep -qi 'quarantin' "${MIGRATE_OUT}"; then
@@ -165,8 +166,7 @@ if ! sudo -u "${APP_USER:-cloudhost247}" bash -c "cd ${APP_ROOT} && CONFIRM_MIGR
 
          sudo AUTHORIZED_MIGRATIONS=<comma-separated versions> bash infrastructure/vps/scripts/deploy.sh
 
-       e.g. AUTHORIZED_MIGRATIONS=0041 for a fresh database — 0042, 0043, 0047,
-       0048, 0049, 0051, 0052, 0054, 0056 and 0059 depend on it.
+       (Versions are the NNNN ids named in the runner's refusal above.)
 
   Nothing was restarted; the previous build is still live and the schema is
   unchanged. See docs/VPS_DEPLOYMENT.md §9."

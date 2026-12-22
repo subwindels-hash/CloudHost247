@@ -37,9 +37,11 @@ retired on 2026-11-15 (see Appendix B).
 >   This found and closed three genuine deploy blockers:
 >   1. `deploy.sh` applied **no migrations at all** on a fresh database, because
 >      quarantined migration `0041` has pending dependents and the runner fails
->      closed. The schema stayed empty — see "First deploy: the quarantine gate"
+>      closed. The schema stayed empty — see "First deploy: the migration gate"
 >      in §6. `deploy.sh` now diagnoses this instead of reporting "migration
->      failed", and forwards `AUTHORIZED_MIGRATIONS`.
+>      failed", and forwards `AUTHORIZED_MIGRATIONS`. (The quarantine itself was
+>      lifted in code on 2026-12-22 after the frozen-set review; the diagnosis
+>      and override path remain for any future rule.)
 >   2. The systemd unit started `./server.js` — the cPanel Passenger bootstrap —
 >      instead of the compiled app. Under systemd that bootstrap binds a port,
 >      then compiles TypeScript and Vite in-process before the app exists:
@@ -293,12 +295,13 @@ CREDENTIAL_ENCRYPTION_KEY=<node -e "console.log(require('crypto').randomBytes(32
 Nginx proxies `127.0.0.1:3000`. `DATABASE_SSL=false` is correct for localhost
 PostgreSQL.
 
-Then deploy. **On a fresh database the first run needs one extra variable** — see
-"First deploy: the quarantine gate" below:
+Then deploy (a fresh database needs no extra variable — the migration
+quarantine was lifted on 2026-12-22; see "First deploy: the migration gate"
+below):
 
 ```bash
 cd /opt/cloudhost247-src
-sudo AUTHORIZED_MIGRATIONS=0041 bash infrastructure/vps/scripts/deploy.sh
+sudo bash infrastructure/vps/scripts/deploy.sh
 ```
 
 This syncs `cloudhost247-node/` → `/opt/cloudhost247`, **builds in the git
@@ -318,38 +321,43 @@ Nginx, and runs the healthcheck.
 > emitting a single byte of `dist/`. Building in the checkout also means the
 > devDependencies (`tsc`, `vite`, `tsx`) are discarded instead of shipped.
 
-### First deploy: the quarantine gate
+### First deploy: the migration gate
 
-Migration `0041` is **quarantined** by a standing restriction in
-`docs/NODE_PLATFORM_STATUS.md` ("prepared and tested only, NOT authorized for
-production execution"). The migration runner enforces that restriction rather
-than trusting the documentation: a production run skips quarantined artifacts,
-and if a *pending* migration depends on one it refuses the **entire** run
-before executing any DDL, so a production schema is never left half-upgraded.
+Historically this section described a **quarantine gate**: migration `0041`
+was quarantined by a standing restriction, a fresh-database production run
+refused to apply anything, and the first deploy needed
+`AUTHORIZED_MIGRATIONS=0041`. **The quarantine was lifted on 2026-12-22** after
+the frozen-set review (see `docs/NODE_PLATFORM_STATUS.md` — "Frozen-set
+review"): each artifact was re-verified against the current codebase —
+notably `0025`'s `payment_status` widening, which live partial-refund code
+depends on. A first deploy now applies the whole schema with a plain
+`deploy.sh` run; `infrastructure/vps/tests/deploy-migrate-test.sh` proves it
+end to end against a fresh database.
 
-On a fresh database `0041` and its ten dependents (`0042`, `0043`, `0047`,
-`0048`, `0049`, `0051`, `0052`, `0054`, `0056`, `0059`) are all pending, so the
-first production migration would apply **nothing** and exit non-zero. The
-application would then start against an empty schema. `deploy.sh` detects that
-refusal specifically and stops with:
+The machinery is retained deliberately: `QUARANTINED_MIGRATIONS` in
+`cloudhost247-node/database/migrate.ts` is currently empty, but the
+skip/refuse/authorize behaviour still exists (pinned by
+`tests/integration/migration-quarantine.test.ts`). If a rule is ever re-added,
+a production run again refuses before any DDL rather than committing a
+partial upgrade, and `deploy.sh` detects that refusal specifically and stops
+with:
 
 ```
 Migrations are blocked by a standing quarantine, not by a SQL error.
-  The pending quarantine rule(s) affect: 0041
+  The pending quarantine rule(s) affect: <ids>
 ```
 
-To proceed you must authorize the quarantined artifact explicitly, for that run
-only:
+Proceeding then means authorizing the named artifacts explicitly, for that
+run only:
 
 ```bash
-sudo AUTHORIZED_MIGRATIONS=0041 bash infrastructure/vps/scripts/deploy.sh
+sudo AUTHORIZED_MIGRATIONS=<NNNN,...> bash infrastructure/vps/scripts/deploy.sh
 ```
 
-Authorization is per-run and never persisted — a later `deploy.sh` without the
-variable asks again. Removing the quarantine itself is a **compliance decision,
-not a deployment step**: it means editing `QUARANTINED_MIGRATIONS` in
-`cloudhost247-node/database/migrate.ts` and documenting that the artifacts are
-authorized. Do not do that merely to make a deploy go green.
+Authorization is per-run and never persisted. Removing or adding a quarantine
+is a **compliance decision, not a deployment step**: runbook Steps 0–4 in
+`docs/WEBHOOK_PIPELINE_UNFREEZE_RUNBOOK.md` govern execution against a real
+database, and nothing here authorizes that by itself.
 
 Verify afterwards:
 
