@@ -23,6 +23,8 @@ const { authenticate, asAdmin, asStaff } = require('../lib/auth');
 const {
   decideSupportResponse, listSupportKnowledge, supportAvailability, HIGH_PRIORITY_REASONS, ENGINE,
 } = require('../lib/support-operator');
+const { SURFACE_AGENTS, isAgentSurfaceEnabled } = require('../lib/ai-copilot');
+const { rateLimit, userOrIp } = require('../core/ratelimit');
 
 const name = 'ai-support';
 
@@ -67,6 +69,11 @@ function publicMessage(row) {
 
 function register(router, deps) {
   const { store } = deps;
+  // Same auth-bucket budget as the copilot surfaces: conversation loops are bounded per
+  // user (signed in) or per IP (widget before sign-in) without touching the global budget.
+  const aiLimit = rateLimit({
+    limiter: deps.authLimiter, max: deps.config.RATE_LIMIT_AUTH_MAX, keyGenerator: userOrIp, name: 'ai',
+  });
 
   /**
    * Human-support availability for the widget (public — the original takes no auth).
@@ -135,8 +142,14 @@ function register(router, deps) {
 
     if (TERMINAL_STATUSES.includes(conv.status)) throw new ValidationError('This conversation is closed');
 
-    // A conversation that is with the human queue does not get assistant answers.
-    if (!ASSISTANT_STATUSES.includes(conv.status)) {
+    aiLimit(ctx);
+
+    // A conversation that is with the human queue — or whose auto-answer surface an admin has
+    // switched off — does not get assistant answers. The message is still stored and handed
+    // to the queue; nothing is invented in the assistant's name.
+    const autoAnswerEnabled = ASSISTANT_STATUSES.includes(conv.status)
+      && await isAgentSurfaceEnabled(store, SURFACE_AGENTS.supportAutoAnswer);
+    if (!autoAnswerEnabled) {
       const userMessage = await store.table('ai_support_messages').insert({ id: uuidv7(), conversation_id: conv.id, role: 'user', content: body.content });
       await store.table('ai_support_conversations').updateById(conv.id, {
         status: conv.assigned_agent_id ? 'IN_PROGRESS' : 'WAITING_FOR_HUMAN',
@@ -144,6 +157,7 @@ function register(router, deps) {
       });
       ctx.code(201).json({
         accepted: true, humanActive: true,
+        ...(ASSISTANT_STATUSES.includes(conv.status) ? { assistantUnavailable: true } : {}),
         userMessage: publicMessage(userMessage),
       });
       return;

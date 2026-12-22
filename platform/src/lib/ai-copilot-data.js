@@ -620,9 +620,21 @@ async function searchKnowledge(store, { query, limit = 3 } = {}) {
  */
 async function createTicket(store, { userId, subject, body }) {
   return guard(async () => {
+    // Idempotent on the customer's own repeated request: the same subject already open
+    // inside the window returns that ticket instead of minting a duplicate — a retried or
+    // double-sent message must not flood the support queue.
+    const boundedSubject = subject.slice(0, 200);
+    const windowStart = Date.now() - 10 * 60_000;
+    const { rows: sameOpen } = await store.table('support_tickets').find({
+      user_id: userId, subject: boundedSubject, status: 'open',
+    });
+    const existing = sameOpen.find((t) => new Date(t.created_at).getTime() >= windowStart);
+    if (existing) {
+      return { ticketId: existing.id, reference: existing.reference, status: existing.status, duplicate: true };
+    }
     const reference = `TCK-${String(Date.now()).slice(-6)}${Math.floor(Math.random() * 90 + 10)}`;
     const ticket = await store.table('support_tickets').insert({
-      id: uuidv7(), reference, user_id: userId, subject: subject.slice(0, 200),
+      id: uuidv7(), reference, user_id: userId, subject: boundedSubject,
       department: 'general', priority: 'normal', status: 'open',
     });
     await store.table('support_ticket_messages').insert({

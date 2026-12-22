@@ -50,6 +50,24 @@ const CUSTOMER_SUPPORTED = Object.freeze([
   'help: <question> (knowledge base)',
 ]);
 
+/**
+ * Canonical agent slugs gating each live surface. Agent rows are created by admins in the
+ * control plane; a row with status 'disabled' turns its surface off, absence means enabled
+ * (the pre-registry behavior is preserved), and only an explicit disable disables. The
+ * switch exists to stop a surface in an incident — never as configuration that must exist
+ * before the assistant may answer at all.
+ */
+const SURFACE_AGENTS = Object.freeze({
+  supportAutoAnswer: 'support.auto-answer',
+  customerAssistant: 'assistant.customer',
+  adminCopilot: 'copilot.admin',
+});
+
+async function isAgentSurfaceEnabled(store, slug) {
+  const row = await store.table('ai_registry').findOne({ kind: 'agent', slug });
+  return !row || row.status !== 'disabled';
+}
+
 // ============================================================================ rendering helpers
 // Values come from executed queries; these helpers describe those outcomes and invent nothing.
 
@@ -333,7 +351,9 @@ async function resolveCustomerMessage(store, { userId, message } = {}, options =
       const outcome = await data.createTicket(store, { userId, subject, body });
       return {
         intent: 'customer.open_ticket', confidence: 'exact',
-        answer: render(outcome, (d) => `Your support ticket is open (reference ${d.reference}) — the team will respond from the support queue. You can follow it under Support in your dashboard.`),
+        answer: render(outcome, (d) => (d.duplicate
+          ? `That request is already open (reference ${d.reference}) — no duplicate ticket was created. The team will respond from the support queue.`
+          : `Your support ticket is open (reference ${d.reference}) — the team will respond from the support queue. You can follow it under Support in your dashboard.`)),
         evidence: [evidenceOf('create_ticket', outcome, outcome.data ? 1 : null)],
       };
     }
@@ -460,6 +480,8 @@ async function resolveCustomerMessage(store, { userId, message } = {}, options =
 module.exports = {
   ADMIN_SUPPORTED,
   CUSTOMER_SUPPORTED,
+  SURFACE_AGENTS,
+  isAgentSurfaceEnabled,
   resolveAdminCommand,
   resolveCustomerMessage,
 };
