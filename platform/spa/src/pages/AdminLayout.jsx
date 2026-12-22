@@ -100,6 +100,7 @@ export default function AdminLayout() {
         {isAdmin && <NavLink to="/admin/infrastructure" className={({ isActive }) => (isActive ? 'active' : '')}>Infrastructure</NavLink>}
         {isAdmin && <NavLink to="/admin/cloudflare" className={({ isActive }) => (isActive ? 'active' : '')}>Cloudflare</NavLink>}
         {isAdmin && <NavLink to="/admin/billing" className={({ isActive }) => (isActive ? 'active' : '')}>Billing</NavLink>}
+        {isAdmin && <NavLink to="/admin/sms" className={({ isActive }) => (isActive ? 'active' : '')}>SMS</NavLink>}
         {isAdmin && <NavLink to="/admin/orders" className={({ isActive }) => (isActive ? 'active' : '')}>Orders</NavLink>}
         {isAdmin && <NavLink to="/admin/domain-services" className={({ isActive }) => (isActive ? 'active' : '')}>Domains</NavLink>}
         {isAdmin && <NavLink to="/admin/marketplace" className={({ isActive }) => (isActive ? 'active' : '')}>Marketplace</NavLink>}

@@ -449,6 +449,36 @@ const TABLES = {
     ],
   },
 
+  sms_verification_sessions: {
+    // Staff-operated HeroSMS verification sessions (src/domains/admin-sms.js): one row per
+    // purchased number. The provider activation id is the external key; prices are the
+    // provider's USD figures at the ledger's two-decimal precision.
+    columns: {
+      id: pk(),
+      provider: text({ required: true, default: 'herosms' }),
+      activation_id: text({ required: true }),
+      service: text({ required: true }),
+      country: int({ required: true }),
+      operator: text({ nullable: true }),
+      phone: text({ required: true }),
+      price: num({ nullable: true }),
+      max_price: num({ nullable: true }),
+      status: text({ default: 'pending' }), // 'pending' | 'code_received' | 'finished' | 'cancelled' | 'failed'
+      otp_code: text({ nullable: true }),
+      otp_text: text({ nullable: true }),
+      otp_from: text({ nullable: true }),
+      otp_received_at: text({ nullable: true }),
+      cancel_reason: text({ nullable: true }),
+      started_by: uuid({ required: true }),
+      created_at: ts(),
+      updated_at: ts(),
+    },
+    indexes: [
+      { name: 'sms_sessions_activation_idx', columns: ['activation_id'] },
+      { name: 'sms_sessions_status_idx', columns: ['status'] },
+    ],
+  },
+
   webhook_events: {
     columns: {
       id: pk(),
