@@ -844,6 +844,7 @@ sub-phase before the next one begins.
   - Backend Customer Ledger Route: `GET /api/v1/billing/ledger` in `src/routes/billing.ts` & `src/services/billing-service.ts`.
   - Frontend Test Suites: `frontend/tests/unit/invoices-page.test.tsx`, `frontend/tests/unit/invoice-detail-page.test.tsx`, `frontend/tests/unit/payment-modal.test.tsx`, `frontend/tests/unit/billing-page.test.tsx`.
 - **Invariants Preserved:** Non-authoritative client status views, integer-cent arithmetic, multi-tenant isolation (404 on unowned records), zero production execution.
+- **Platform-tree completion (2026-12-22):** the `platform/` port is now gap-filled to the same spec — `platform/src/domains/billing.js` detail carries line items (catalog-resolved names via the parent order), payment-attempt history, linked order and billed-to customer; the list carries a server-computed per-currency summary (unpaid/paid counts, outstanding in integer minor units, currencies never merged); ledger rows carry `invoiceId` and the ledger response a standing block (active services, unpaid count). `BillingPage.jsx` renders summary cards, the outstanding alert, Pay now and ledger-to-invoice links; `InvoiceDetailPage.jsx` renders line items, payment history, the receipt identity block, and the Blockonomics deposit instructions from the Module #5 initiation quote (exact satoshis, never derived client-side). Pinned by the extended `platform/tests/spa-billing-screens.test.js`; full platform suite 884/884, SSR smoke and `vite build` green. No migrations (§6 exclusion).
 
 ---
 

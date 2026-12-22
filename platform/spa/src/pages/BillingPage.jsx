@@ -15,6 +15,8 @@ import {
  */
 export default function BillingPage() {
   const [invoices, setInvoices] = useState(null);
+  const [invoiceSummary, setInvoiceSummary] = useState(null);
+  const [standing, setStanding] = useState(null);
   const [statusFilter, setStatusFilter] = useState('all');
   const [subscriptions, setSubscriptions] = useState(null);
   const [ledger, setLedger] = useState(null);
@@ -32,10 +34,13 @@ export default function BillingPage() {
       billingApi.ledger(),
       catalogApi.all(),
     ]);
-    if (inv.status === 'fulfilled') setInvoices(inv.value.invoices);
-    else { setInvoices([]); setError(describeError(inv.reason)); }
+    if (inv.status === 'fulfilled') {
+      setInvoices(inv.value.invoices);
+      setInvoiceSummary(inv.value.summary?.byCurrency ?? null);
+    } else { setInvoices([]); setError(describeError(inv.reason)); }
     setSubscriptions(subs.status === 'fulfilled' ? subs.value.subscriptions : []);
     setLedger(led.status === 'fulfilled' ? led.value.ledger : []);
+    setStanding(led.status === 'fulfilled' ? (led.value.standing ?? null) : null);
     if (cat.status === 'fulfilled') {
       setPlans(cat.value.products.flatMap((product) => product.plans.map((plan) => ({
         slug: plan.slug, name: plan.name, product: product.name,
@@ -88,6 +93,13 @@ export default function BillingPage() {
     (invoice) => statusFilter === 'all' || invoice.status === statusFilter,
   );
 
+  // Server-computed per-currency totals (Phase 5E §A); the page only formats them.
+  const summaryRows = invoiceSummary
+    ? Object.entries(invoiceSummary).map(([currency, bucket]) => ({ currency, ...bucket }))
+    : [];
+  const unpaidTotal = summaryRows.reduce((sum, row) => sum + row.unpaidCount, 0);
+  const hasOutstanding = summaryRows.some((row) => row.outstanding > 0);
+
   return (
     <div className="page">
       <div className="page-head">
@@ -99,6 +111,42 @@ export default function BillingPage() {
 
       {error && <div className="alert alert-error" role="alert">{error}</div>}
       {message && <div className="alert alert-success" role="status">{message}</div>}
+
+      {hasOutstanding && (
+        <div className="alert alert-error" role="alert">
+          You have {unpaidTotal} unpaid {unpaidTotal === 1 ? 'invoice' : 'invoices'} outstanding
+          {summaryRows.filter((row) => row.outstanding > 0).map((row) => (
+            <span key={row.currency}> · {formatMoney(row.outstanding, row.currency)} {row.currency}</span>
+          ))}. Pay below to avoid late fees and service interruption.
+        </div>
+      )}
+
+      {summaryRows.length > 0 && (
+        <div className="summary-grid">
+          {standing?.activeServices != null && (
+            <div className="card summary-card">
+              <span className="summary-label">Active services</span>
+              <span className="summary-value">{standing.activeServices}</span>
+            </div>
+          )}
+          {summaryRows.map((row) => (
+            <React.Fragment key={row.currency}>
+              <div className="card summary-card">
+                <span className="summary-label">Unpaid invoices ({row.currency})</span>
+                <span className="summary-value">{row.unpaidCount}</span>
+              </div>
+              <div className="card summary-card">
+                <span className="summary-label">Outstanding ({row.currency})</span>
+                <span className="summary-value">{formatMoney(row.outstanding, row.currency)}</span>
+              </div>
+              <div className="card summary-card">
+                <span className="summary-label">Paid invoices ({row.currency})</span>
+                <span className="summary-value">{row.paidCount}</span>
+              </div>
+            </React.Fragment>
+          ))}
+        </div>
+      )}
 
       <section className="card">
         <h2>Invoices</h2>
@@ -146,7 +194,14 @@ export default function BillingPage() {
                       <td>{formatMoney(invoice.total, invoice.currency)}</td>
                       <td>{balance > 0 ? formatMoney(balance, invoice.currency) : '—'}</td>
                       <td><span className={statusClass(invoice.status)}>{humanizeStatus(invoice.status)}</span></td>
-                      <td><Link to={`/billing/${encodeURIComponent(invoice.id)}`}>View</Link></td>
+                      <td>
+                        <Link to={`/billing/${encodeURIComponent(invoice.id)}`}>View</Link>
+                        {balance > 0 && (
+                          <> {' '}
+                            <Link className="btn btn-primary" to={`/billing/${encodeURIComponent(invoice.id)}`}>Pay now</Link>
+                          </>
+                        )}
+                      </td>
                     </tr>
                   );
                 })}
@@ -220,7 +275,13 @@ export default function BillingPage() {
             {ledger.slice(0, 30).map((entry) => (
               <li key={entry.id}>
                 <span>
-                  <strong>{humanizeStatus(entry.entryType)}</strong>
+                  {entry.invoiceId ? (
+                    <Link to={`/billing/${encodeURIComponent(entry.invoiceId)}`}>
+                      <strong>{humanizeStatus(entry.entryType)}</strong>
+                    </Link>
+                  ) : (
+                    <strong>{humanizeStatus(entry.entryType)}</strong>
+                  )}
                   <span className="muted"> {entry.description}</span>
                 </span>
                 <span>
