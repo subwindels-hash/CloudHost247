@@ -33,6 +33,7 @@ import AdminBillingPage from './pages/AdminBillingPage.jsx';
 import AdminInvoiceDetailPage from './pages/AdminInvoiceDetailPage.jsx';
 import AdminLedgerPage from './pages/AdminLedgerPage.jsx';
 import AdminSmsPage from './pages/AdminSmsPage.jsx';
+import AdminAiOpsPage from './pages/AdminAiOpsPage.jsx';
 import AdminOrdersPage from './pages/AdminOrdersPage.jsx';
 import AdminOrderDetailPage from './pages/AdminOrderDetailPage.jsx';
 import AdminDomainServicesPage from './pages/AdminDomainServicesPage.jsx';
@@ -173,6 +174,7 @@ export default function App() {
           <Route path="billing" element={<AdminBillingPage />} />
           <Route path="billing/ledger" element={<AdminLedgerPage />} />
           <Route path="sms" element={<AdminSmsPage />} />
+          <Route path="ai-ops" element={<AdminAiOpsPage />} />
           <Route path="billing/invoices/:id" element={<AdminInvoiceDetailPage />} />
           <Route path="orders" element={<AdminOrdersPage />} />
           <Route path="orders/:id" element={<AdminOrderDetailPage />} />

@@ -30,6 +30,7 @@ const {
 const {
   EXECUTION_NEXT_STEPS, executeApprovedTask, reconcileTask,
 } = require('../lib/ai-executor');
+const { computeOverview, listAttention, ATTENTION_STATUSES } = require('../lib/ai-ops');
 
 const name = 'ai-tasks';
 
@@ -38,6 +39,9 @@ const CUSTOMER = '/api/v1/account/ai/tasks';
 // registry tasks (domains/ai-os.js, registered earlier). The durable engine's admin
 // surface therefore lives under agent-tasks to avoid shadowing either route.
 const ADMIN = '/api/v1/admin/ai/agent-tasks';
+// Phase 7 oversight surfaces. Distinct prefix: ai-os already owns /admin/ai/overview
+// and /admin/ai/observability, and agent-tasks/:id owns the per-task views.
+const ADMIN_OPS = '/api/v1/admin/ai/agent-ops';
 
 function publicTask(row) {
   return {
@@ -483,6 +487,36 @@ function register(router, deps) {
 
   router.post(`${ADMIN}/:id/transition`, (ctx) => handleTransition(ctx, { admin: true }));
   router.post(`${ADMIN}/:id/reconcile`, (ctx) => handleReconcile(ctx, { admin: true }));
+
+  // ===========================================================================
+  // AI operations monitoring (Phase 7) — aggregates over the task/event rows
+  // ===========================================================================
+
+  router.get(`${ADMIN_OPS}/overview`, async (ctx) => {
+    await asAdmin(ctx, deps);
+    const overview = await computeOverview(store, { executionWindowMinutes: executionWindowMinutes() });
+    return ctx.json(overview);
+  });
+
+  router.get(`${ADMIN_OPS}/attention`, async (ctx) => {
+    await asAdmin(ctx, deps);
+    const status = String(ctx.query.status ?? '').trim();
+    if (status && !TASK_STATUSES.includes(status)) {
+      return ctx.code(400).json({ error: 'invalid_status', message: `Unknown status: ${status}`, supported: TASK_STATUSES });
+    }
+    const limitRaw = Number(ctx.query.limit);
+    const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(Math.trunc(limitRaw), 1), 200) : 100;
+    const items = await listAttention(store, { status: status || null, limit });
+    return ctx.json({
+      tasks: items.map((t) => ({
+        ...publicTask(t),
+        attentionReason: t.attentionReason,
+        ...(t.ticketReference ? { ticketReference: t.ticketReference } : {}),
+      })),
+      count: items.length,
+      statuses: status ? [status] : ATTENTION_STATUSES,
+    });
+  });
 }
 
 module.exports = { name, register };

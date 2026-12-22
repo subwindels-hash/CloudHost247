@@ -111,6 +111,7 @@ export default function AdminLayout() {
         {isAdmin && <NavLink to="/admin/os-images" className={({ isActive }) => (isActive ? 'active' : '')}>OS images</NavLink>}
         {isAdmin && <NavLink to="/admin/availability" className={({ isActive }) => (isActive ? 'active' : '')}>Templates</NavLink>}
         {isAdmin && <NavLink to="/admin/ai-support" className={({ isActive }) => (isActive ? 'active' : '')}>AI support</NavLink>}
+        {isAdmin && <NavLink to="/admin/ai-ops" className={({ isActive }) => (isActive ? 'active' : '')}>AI operations</NavLink>}
         {isAdmin && <NavLink to="/admin/tools" className={({ isActive }) => (isActive ? 'active' : '')}>Tools</NavLink>}
         {isAdmin && <NavLink to="/admin/security-number" className={({ isActive }) => (isActive ? 'active' : '')}>Security numbers</NavLink>}
         {isAdmin && <NavLink to="/admin/audit-log" className={({ isActive }) => (isActive ? 'active' : '')}>Audit log</NavLink>}
