@@ -7,6 +7,9 @@
  * listing can never be anything but the read-only `exim -bp`.
  */
 import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 
 import {
@@ -193,6 +196,26 @@ test('queue listing is read-only and reports its own unavailability', async () =
   });
   assert.equal(missing.available, false);
   assert.match(missing.note, /exim binary/);
+});
+
+test('the queue listing with the REAL execFile returns exim output, not String(stream)', async (t) => {
+  // Regression: readQueue's default execFile was the callback-based child_process.execFile used
+  // as if it returned a promise. Awaiting the ChildProcess yields the process object, so a
+  // production listing was the literal string "[object Object]" while the fake-based test above
+  // (whose fake already had the promisified shape) passed. This test uses no injected fake: a
+  // stub `exim` executable on PATH is really spawned by the real, promisified execFile.
+  const dir = mkdtempSync(path.join(tmpdir(), 'ch247-exim-'));
+  writeFileSync(path.join(dir, 'exim'), '#!/bin/sh\necho " 5d  1xYzQq-000456-EF  12K  sender@example.com"\n', { mode: 0o755 });
+  const previousPath = process.env.PATH;
+  process.env.PATH = `${dir}:${previousPath}`;
+  t.after(() => {
+    process.env.PATH = previousPath;
+  });
+
+  const result = await readQueue();
+  assert.equal(result.available, true);
+  assert.match(result.output, /1xYzQq-000456-EF/);
+  assert.doesNotMatch(result.output, /object Object/);
 });
 
 test('the full operation returns one consistent shape', async () => {

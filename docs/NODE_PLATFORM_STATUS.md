@@ -1906,3 +1906,51 @@ the stated reasons where they had gone stale:
   `deployment-adapter-operations`, `control-panel-adapters` — 206 tests green. The lesson this
   audit re-confirms is the A23 one in reverse: a refusal is only honest while its evidence is
   current, so the evidence is now written down where the refusal lives.
+
+## Server-agent verification — five defects found by execution, fixed with regression tests (2026-12-22)
+
+The standalone agent in `server-agent/` (dependency-free Node ≥20; the only component that touches
+Docker on a customer's server) was read end to end against the control-plane mirror
+(`agent-client.ts`, `agent-protocol.ts`, `routes/agent.ts`). The contract matches: every path the
+client calls (`/v1/ping`, `/v1/system/report`, `/v1/apps/:project/{deploy,teardown,start,stop,
+restart,status,logs,healthcheck,backup,restore}`) exists with the same shape, the HMAC canonical
+form agrees in both directions (pinned by `agent-protocol-conformance`), and the outbound
+`/api/v1/agent/report` metrics + attestation fields are what `routes/agent.ts` and the provisioning
+gate consume. Five defects the existing fakes had hidden were then confirmed by execution and fixed:
+
+1. **Mail queue listing returned `"[object Object]"` in production.** `readQueue` awaited the
+   callback-style `child_process.execFile` without promisifying it, so the "output" was the
+   `ChildProcess` stringified. Tests passed because the fake already had the promisified shape.
+   Fixed with `util.promisify`; regression test now spawns a real stub `exim` on PATH.
+2. **Restore could write outside the project directory via a symlink member.** Member names were
+   checked for `/` prefix and `..`, but a member `volumes/escape -> /outside` has an innocent name;
+   GNU tar follows the link on extract and the next member beneath it lands outside (verified
+   empirically). Restores now inspect link members from `tar -tvzf` and refuse any symlink/hardlink
+   whose target resolves outside the project dir, before extraction. In-tree links (`node_modules/.bin`
+   style) stay allowed.
+3. **Healthcheck probes interpolated shell.** The http/tcp probes built a `sh -c` string from the
+   manifest's `port`/`path` verbatim. Ports must now be integers 1–65535 and paths must start with
+   `/` and carry no whitespace or shell metacharacters; anything else fails closed with
+   `healthy: false` and no probe runs. The probe URL is also single-quoted.
+4. **Unbounded request body; hung sockets on pre-route errors.** Bodies were buffered without a
+   cap (before authentication could run), and read/auth failures sat outside the routes' try/catch,
+   leaving the request unanswered. Bodies are now capped at 8 MiB while streaming (413, draining
+   so the response lands cleanly) and the whole handler is wrapped. New `server-agent/tests/server.test.js`
+   spawns the real server over HTTP.
+5. **`install.sh`:** the Node ≥20 check compared version strings (`"9.x"` passed, `"20.x"` failed);
+   the env file was written by heredoc, shell-expanding `$()`/backticks inside secrets; and an
+   upgrade re-run used `enable --now`, leaving the old process serving. All three fixed, plus an
+   explicit systemd-presence check and a `cd` to the script's own directory.
+
+Also: the loose database dump copied into `volumes/` for archiving is now deleted once tar has
+captured it (it previously sat in the live tree, readable by the app service), and the documentation
+claim that the agent pushes `POST /api/v1/agent/health` transitions is corrected — the endpoint
+exists control-plane-side, but the agent holds no check definitions after deploy and health is
+pull-based via `POST /v1/apps/:project/healthcheck`; `server.js` and `docs/SERVER_AGENT.md` now say so.
+
+**Verified:** `server-agent` suite 83 → **90 tests, all passing** (`node --test server-agent/tests/*.test.js`);
+Node `agent-protocol-conformance` + `agent-deployments-api` — **26 passed**. **Not claimed:**
+`install.sh` executed under a real systemd, the agent's compose operations against a real Docker
+daemon, a real network hop between agent and control plane, or a multi-gigabyte archive hash — this
+sandbox has no Docker. Closing that remainder needs a throwaway host rehearsal; see
+`docs/UNFINISHED-BUILD-CODE-NAME-LIST.md` §1.6.

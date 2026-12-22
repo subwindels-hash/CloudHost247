@@ -19,6 +19,9 @@ set -euo pipefail
 : "${CH247_AGENT_SECRET:?CH247_AGENT_SECRET is required}"
 : "${CH247_CONTROL_URL:?CH247_CONTROL_URL is required}"
 
+# Paths below (src/, package.json) are relative to the agent tree, wherever the caller runs from.
+cd "$(dirname "${BASH_SOURCE[0]}")"
+
 INSTALL_DIR="/opt/cloudhost247/agent"
 APPS_DIR="/opt/cloudhost247/apps"
 BACKUP_DIR="/opt/cloudhost247/backups"
@@ -26,8 +29,12 @@ AGENT_USER="cloudhost-agent"
 
 echo "==> CloudHost247 agent installer"
 
-if ! command -v node >/dev/null 2>&1 || ! node -e 'process.exit(process.versions.node >= "20" ? 0 : 1)'; then
+if ! command -v node >/dev/null 2>&1 || ! node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 20 ? 0 : 1)'; then
   echo "!! Node.js >= 20 is required (apt install nodejs via NodeSource, or your distro's nodejs)." >&2
+  exit 1
+fi
+if ! command -v systemctl >/dev/null 2>&1; then
+  echo "!! systemd (systemctl) is required." >&2
   exit 1
 fi
 if ! command -v docker >/dev/null 2>&1; then
@@ -47,15 +54,19 @@ chown -R "${AGENT_USER}:${AGENT_USER}" /opt/cloudhost247
 
 echo "==> Writing environment file (root-only)"
 install -m 600 /dev/null /etc/cloudhost247-agent.env
-cat > /etc/cloudhost247-agent.env <<EOF
-CH247_AGENT_ID=${CH247_AGENT_ID}
-CH247_AGENT_SECRET=${CH247_AGENT_SECRET}
-CH247_CONTROL_URL=${CH247_CONTROL_URL}
-CH247_PORT=${CH247_PORT:-8787}
-CH247_BIND=${CH247_BIND:-127.0.0.1}
-CH247_APPS_DIR=${APPS_DIR}
-CH247_BACKUP_DIR=${BACKUP_DIR}
-EOF
+# printf %s writes each value literally. A heredoc would shell-expand $() and backticks inside
+# a secret value — silently corrupting it (and executing the substitution) on exactly the
+# installs whose secrets are least predictable.
+{
+  printf 'CH247_AGENT_ID=%s\n' "${CH247_AGENT_ID}"
+  printf 'CH247_AGENT_SECRET=%s\n' "${CH247_AGENT_SECRET}"
+  printf 'CH247_CONTROL_URL=%s\n' "${CH247_CONTROL_URL}"
+  printf 'CH247_PORT=%s\n' "${CH247_PORT:-8787}"
+  printf 'CH247_BIND=%s\n' "${CH247_BIND:-127.0.0.1}"
+  printf 'CH247_APPS_DIR=%s\n' "${APPS_DIR}"
+  printf 'CH247_BACKUP_DIR=%s\n' "${BACKUP_DIR}"
+} > /etc/cloudhost247-agent.env
+chmod 600 /etc/cloudhost247-agent.env
 
 echo "==> Installing systemd unit"
 cat > /etc/systemd/system/cloudhost247-agent.service <<EOF
@@ -81,7 +92,10 @@ WantedBy=multi-user.target
 EOF
 
 systemctl daemon-reload
-systemctl enable --now cloudhost247-agent.service
+systemctl enable cloudhost247-agent.service
+# restart, not enable --now: on a re-run the freshly copied code must actually replace the
+# process that is already running, or an upgrade silently keeps serving the old version.
+systemctl restart cloudhost247-agent.service
 
 echo "==> Done. Status:"
 systemctl --no-pager status cloudhost247-agent.service || true

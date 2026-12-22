@@ -13,7 +13,7 @@
  */
 import { execFile } from 'node:child_process';
 import { createReadStream, readFileSync } from 'node:fs';
-import { chmod, mkdir, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -73,6 +73,12 @@ export async function runBackup(appsDir, backupDir, project, { includeVolumes, i
   // archive — and therefore every secret in .env — is readable by another local user.
   await writeFile(archivePath, '', { mode: 0o600 });
   await exec('tar', ['-czf', archivePath, '-C', dir, '.']);
+  // The dump's only job was to be inside the archive. The loose copy would otherwise stay in the
+  // live volumes tree — a full database copy readable by the app service — so remove it now that
+  // tar has captured it. (A failed tar leaves it in place for the next attempt to overwrite.)
+  if (databaseDump.file) {
+    await rm(databaseDump.file, { force: true }).catch(() => undefined);
+  }
   await chmod(archivePath, 0o600);
   const info = await stat(archivePath);
   const checksum = await sha256OfFile(archivePath);
@@ -164,6 +170,33 @@ async function dumpDatabases(appsDir, project, dir) {
 }
 
 /**
+ * Symlink/hardlink members with their targets, parsed from `tar -tvzf` verbose output.
+ *
+ * Verbose lines look like: `-rw------- agent/agent   123 2026-01-01 00:00 ./volumes/file`,
+ * `lrwxrwxrwx agent/agent     0 2026-01-01 00:00 ./volumes/escape -> /etc`, or
+ * `hrw------- agent/agent     0 2026-01-01 00:00 ./volumes/copy link to ./volumes/orig`.
+ * Names containing the separators would misparse; such members are not legitimate backup
+ * content for a project tree and a misparse fails safe (a refusal at restore).
+ */
+function parseLinkMembers(verboseListing) {
+  const links = [];
+  for (const line of verboseListing.split('\n')) {
+    if (!line.trim()) continue;
+    const match = /^\S+\s+\S+\s+\d+\s+\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}(?::\d{2})?\s+(.*)$/.exec(line);
+    if (!match) continue;
+    const rest = match[1];
+    if (line.startsWith('l')) {
+      const at = rest.indexOf(' -> ');
+      if (at !== -1) links.push({ member: rest.slice(0, at), target: rest.slice(at + 4), hardlink: false });
+    } else if (rest.includes(' link to ')) {
+      const at = rest.lastIndexOf(' link to ');
+      links.push({ member: rest.slice(0, at), target: rest.slice(at + ' link to '.length), hardlink: true });
+    }
+  }
+  return links;
+}
+
+/**
  * @param {object} [options]
  * @param {string|undefined} [options.expectedChecksum] sha256 the control plane recorded when the
  *   archive was created. When supplied it must match the archive byte-for-byte or the restore is
@@ -225,6 +258,32 @@ export async function restoreBackup(appsDir, backupDir, project, archivePath, { 
   const unsafe = members.find((member) => member.startsWith('/') || member.split('/').includes('..'));
   if (unsafe) {
     throw new Error(`backup archive contains an unsafe member path: ${unsafe.slice(0, 120)}`);
+  }
+  // Link targets are the same escape through the other door: a member named `volumes/escape` is
+  // an ordinary relative name, but as a symlink to an absolute path (or a relative target that
+  // resolves outside the project dir) every later member beneath it is written outside the
+  // project on extract — GNU tar follows the link. Verified empirically 2026-12-22. Legitimate
+  // in-tree links (node_modules/.bin-style) resolve inside and stay allowed; only escaping
+  // targets refuse the whole restore, before anything is written.
+  let verboseListing;
+  try {
+    verboseListing = (await exec('tar', ['-tzvf', resolvedArchive], { maxBuffer: 16 * 1024 * 1024 })).stdout;
+  } catch (err) {
+    throw new Error(`backup archive is not a readable gzip tar: ${String(err?.message ?? err).slice(0, 200)}`);
+  }
+  const projectRoot = path.resolve(dir);
+  for (const link of parseLinkMembers(verboseListing)) {
+    const resolved = link.hardlink
+      ? path.resolve(projectRoot, link.target)
+      : path.resolve(projectRoot, path.dirname(link.member), link.target);
+    if (
+      path.isAbsolute(link.target) ||
+      (resolved !== projectRoot && !resolved.startsWith(projectRoot + path.sep))
+    ) {
+      throw new Error(
+        `backup archive contains a link member escaping the project directory: ${link.member} -> ${link.target}`.slice(0, 200),
+      );
+    }
   }
 
   await exec('tar', ['-xzf', resolvedArchive, '-C', dir]);

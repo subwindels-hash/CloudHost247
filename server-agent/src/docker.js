@@ -155,6 +155,24 @@ export async function appLogs(appsDir, project, tail = 200) {
  * never default to healthy when nothing was probed; `command` with a non-array `command` (which the
  * control plane's manifest schema prevents, but a direct signed call does not) took that same path.
  */
+/**
+ * The http/tcp probes interpolate port and path into a `sh -c` string. The signer is the
+ * control plane, but the agent is the boundary component: a manifest path is data, never
+ * shell. Ports must be integers in range and paths must not contain whitespace or shell
+ * metacharacters (the URL is single-quoted in the probe, and `'` itself is refused) —
+ * anything else fails closed as an invalid probe instead of becoming part of the command.
+ */
+function validProbePort(value) {
+  const port = Number(value ?? 80);
+  return Number.isInteger(port) && port >= 1 && port <= 65535 ? port : null;
+}
+
+function validProbePath(value) {
+  const p = value ?? '/';
+  if (typeof p !== 'string' || !p.startsWith('/') || /[\s"'`$;|&<>()\\]/.test(p)) return null;
+  return p;
+}
+
 export async function runHealthcheck(appsDir, project, service, check) {
   const timeoutMs = Math.min(check.timeoutMs ?? 10_000, 30_000);
   try {
@@ -166,13 +184,20 @@ export async function runHealthcheck(appsDir, project, service, check) {
       return { healthy: true, detail: 'command healthcheck passed' };
     }
     if (check.type === 'http') {
-      const port = check.port ?? 80;
-      const probe = `curl -fsS -m ${Math.ceil(timeoutMs / 1000)} -o /dev/null http://127.0.0.1:${port}${check.path ?? '/'} || exit 1`;
+      const port = validProbePort(check.port);
+      const path = validProbePath(check.path);
+      if (port === null || path === null) {
+        return { healthy: false, detail: 'invalid healthcheck: http probe needs an integer port 1-65535 and a path starting with / without shell metacharacters' };
+      }
+      const probe = `curl -fsS -m ${Math.ceil(timeoutMs / 1000)} -o /dev/null 'http://127.0.0.1:${port}${path}' || exit 1`;
       await runCompose(appsDir, project, ['exec', '-T', service, 'sh', '-c', probe]);
-      return { healthy: true, detail: `http 200 on :${port}${check.path ?? '/'}` };
+      return { healthy: true, detail: `http 200 on :${port}${path}` };
     }
     if (check.type === 'tcp') {
-      const port = check.port ?? 80;
+      const port = validProbePort(check.port);
+      if (port === null) {
+        return { healthy: false, detail: 'invalid healthcheck: tcp probe needs an integer port 1-65535' };
+      }
       const probe = `timeout ${Math.ceil(timeoutMs / 1000)} sh -c 'cat < /dev/null > /dev/tcp/127.0.0.1/${port}'`;
       await runCompose(appsDir, project, ['exec', '-T', service, 'sh', '-c', probe]);
       return { healthy: true, detail: `tcp connect ok on :${port}` };

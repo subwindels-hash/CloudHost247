@@ -76,8 +76,13 @@ and volumes; Traefik routes only its `app` service, only when a domain is attach
   monitoring of any kind; nothing in this repository installs a monitoring agent, so the gate's
   monitoring condition was satisfied by a constant. If a host fails this gate, the fix is to make its
   agent's readings work (Docker socket access, readable `/proc`), not to relax the gate.
-- Out-of-band health transitions (e.g. a container crash-loop the scheduler didn't cause) are
-  pushed to `POST /api/v1/agent/health` and recorded on the installation.
+- Health is **pull-based**: the control plane calls `POST /v1/apps/:project/healthcheck` on the
+  agent, which runs the manifest's declared probe inside the service. The control plane also
+  exposes `POST /api/v1/agent/health` for agent-pushed transitions, but the agent does not push:
+  it holds no manifest check definitions after deploy, and inventing transitions it cannot
+  evidence (a crash-loop it never observed) would be worse than not sending them. (An earlier
+  version of this document stated the agent pushed health transitions; it never did. Corrected
+  2026-12-22 during server-agent verification.)
 
 ## Backups
 
@@ -127,7 +132,9 @@ need a backup to succeed.
 `.env`, and `tar` creates its output from the process umask (0644 for the usual 022), so fixing the
 mode afterwards would leave every application secret readable by any local user for the duration of
 the archive. `tar` truncates an existing file and keeps its mode, so pre-creating it closes the window;
-the post-run `chmod` is defence in depth.
+the post-run `chmod` is defence in depth. The loose database dump written into `volumes/` so tar can
+capture it is deleted as soon as the archive is written — otherwise a full database copy would sit in
+the live volumes tree, readable by the application service, between backups.
 
 **Restore** (`POST /v1/apps/:project/restore`) verifies the archive against **the checksum the platform
 recorded when the backup was taken** (`checksum`, optional) and refuses on a mismatch *before reading
@@ -138,8 +145,13 @@ wrong data. It is an **integrity** check, not authentication — the same agent 
 backup time, so what it rules out is corruption, not a hostile agent. No `checksum` means nothing was
 available to verify against; the reply then reports `checksumVerified: false` rather than implying the
 archive was checked. It refuses an archive that is not a readable gzip tar,
-refuses an archive with no members, and refuses absolute or `..` member paths — all before anything is
-written. It lists the archive first and returns the member count it applied. Without that pass,
+refuses an archive with no members, refuses absolute or `..` member paths, and refuses symlink or
+hardlink members whose targets resolve outside the project directory — all before anything is
+written. The link check matters because member *names* alone do not bound extraction: an ordinary
+looking member `volumes/escape` that is a symlink to an absolute path makes every later member beneath
+it land outside the project (GNU tar follows the link on extract; verified empirically 2026-12-22).
+Links that resolve inside the project (e.g. `node_modules/.bin`-style) remain allowed. It lists the
+archive first and returns the member count it applied. Without that pass,
 `tar -xzf` on a truncated archive extracted what it could and exited 0, so the control plane recorded a
 successful restore of a project that had been only partly replaced; on an empty archive it wrote
 nothing and still reported success.

@@ -17,8 +17,12 @@
  *                                       paths only; parses nothing, changes nothing)
  *
  * Outbound (signed with the same secret):
- *   POST {control}/api/v1/agent/report  periodic metrics
- *   POST {control}/api/v1/agent/health  out-of-band health transitions
+ *   POST {control}/api/v1/agent/report  periodic metrics (incl. provisioning attestation)
+ *
+ * Health is pull-based: the control plane calls POST /v1/apps/:project/healthcheck above.
+ * (The control plane also exposes POST /api/v1/agent/health for agent-pushed transitions,
+ * but this agent does not push: it holds no manifest check definitions after deploy, and
+ * inventing transitions it cannot evidence would be worse than not sending them.)
  *
  * There is deliberately NO endpoint that executes arbitrary commands, reads arbitrary paths, or
  * exposes the Docker socket. Adding one is a security review event, not a pull request.
@@ -50,31 +54,58 @@ function send(res, status, payload) {
   res.end(body);
 }
 
+/**
+ * Hard ceiling on request bodies, enforced while streaming — before authentication can run
+ * (auth needs the exact bytes). Every legitimate caller payload is a generated compose file
+ * plus environment, or a small JSON operation: kilobytes, not megabytes. Without a cap an
+ * unauthenticated client could stream an unbounded body and exhaust agent memory before the
+ * signature is ever checked.
+ */
+const MAX_BODY_BYTES = 8 * 1024 * 1024;
+
 async function readBody(req) {
   const chunks = [];
-  for await (const chunk of req) chunks.push(chunk);
+  let total = 0;
+  let tooLarge = false;
+  for await (const chunk of req) {
+    total += chunk.length;
+    if (total > MAX_BODY_BYTES) {
+      // Keep draining (discarding) rather than answering mid-upload: memory stays bounded
+      // either way, and the 413 response reaches the client cleanly instead of a reset.
+      tooLarge = true;
+      continue;
+    }
+    chunks.push(chunk);
+  }
+  if (tooLarge) {
+    const err = new Error(`request body exceeds ${MAX_BODY_BYTES} bytes`);
+    err.statusCode = 413;
+    throw err;
+  }
   return Buffer.concat(chunks);
 }
 
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
-  const rawBody = await readBody(req);
-
-  const auth = verifyRequest({
-    config,
-    headers: req.headers,
-    method: req.method,
-    path: url.pathname,
-    rawBody: rawBody.toString('utf8'),
-    nonceCache,
-  });
-  if (!auth.ok) {
-    send(res, 401, { error: 'UNAUTHORIZED', message: `request rejected: ${auth.reason}` });
-    return;
-  }
-
-  // Route table — every handler is a fixed operation; nothing generic.
+  // One handler-wide catch: body reading and authentication happen before the routes, and a
+  // rejection there must still produce a JSON response instead of a hung socket.
   try {
+    const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+    const rawBody = await readBody(req);
+
+    const auth = verifyRequest({
+      config,
+      headers: req.headers,
+      method: req.method,
+      path: url.pathname,
+      rawBody: rawBody.toString('utf8'),
+      nonceCache,
+    });
+    if (!auth.ok) {
+      send(res, 401, { error: 'UNAUTHORIZED', message: `request rejected: ${auth.reason}` });
+      return;
+    }
+
+    // Route table — every handler is a fixed operation; nothing generic.
     // ---- liveness / metrics ---------------------------------------------------------------
     if (req.method === 'GET' && url.pathname === '/v1/ping') {
       send(res, 200, { ok: true, version: AGENT_VERSION, time: new Date().toISOString() });
@@ -177,7 +208,12 @@ const server = http.createServer(async (req, res) => {
 
     send(res, 404, { error: 'NOT_FOUND', message: 'no such endpoint' });
   } catch (err) {
-    send(res, 500, { error: 'OPERATION_FAILED', message: String(err?.message ?? err).slice(0, 500) });
+    if (res.headersSent || res.writableEnded) return;
+    const status = Number.isInteger(err?.statusCode) ? err.statusCode : 500;
+    send(res, status, {
+      error: status === 413 ? 'PAYLOAD_TOO_LARGE' : 'OPERATION_FAILED',
+      message: String(err?.message ?? err).slice(0, 500),
+    });
   }
 });
 
