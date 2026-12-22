@@ -196,7 +196,8 @@ function register(router, deps) {
         message: 'Execution requires explicit customer approval through the approve endpoint.',
       });
     }
-    if (body.to === 'COMPLETED' && task.status === 'INFORMATION_GATHERING' && task.agent_slug !== 'account.agent') {
+    const consultationAgents = ['account.agent', 'technical-support.agent', 'customer-support.agent'];
+    if (body.to === 'COMPLETED' && task.status === 'INFORMATION_GATHERING' && !consultationAgents.includes(task.agent_slug)) {
       return ctx.code(409).json({
         error: 'completion_not_available',
         message: 'Only read-only consultations can conclude from information gathering; this task must proceed through recommendation, approval and verification.',

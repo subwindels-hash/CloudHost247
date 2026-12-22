@@ -308,6 +308,7 @@ async function buildRecommendation(store, req) {
 
 module.exports = {
   SALES_KINDS,
+  KNOWN_TLDS,
   emptyRequirements,
   parseRequirements,
   missingQuestions,

@@ -37,7 +37,9 @@ const { uuidv7 } = require('./ids');
 const {
   searchKnowledge, listInvoices, listCustomerSubscriptions, listExpiringDomains,
   listFailedPayments, listExpiringSsl, getCustomerProfile,
+  listStuckDeployments, listFailedDeployments,
 } = require('./ai-copilot-data');
+const { listOwnServices, listOwnDnsRecords, listOwnTickets } = require('./ai-techsupport');
 const { findCatalogOptions, checkDomainAvailability, SALES_KINDS } = require('./ai-sales');
 
 const TASK_STATUSES = [
@@ -91,8 +93,8 @@ const AGENTS = Object.freeze({
       'account.payments.failed', 'account.ssl.expiring', 'account.profile',
     ],
   },
-  'technical-support.agent': { name: 'Technical Support Agent', customerFacing: true, tools: ['knowledge.search'] },
-  'customer-support.agent': { name: 'Customer Support Agent', customerFacing: true, tools: ['knowledge.search'] },
+  'technical-support.agent': { name: 'Technical Support Agent', customerFacing: true, tools: ['knowledge.search', 'support.service.status', 'support.deployments.check', 'support.dns.records'] },
+  'customer-support.agent': { name: 'Customer Support Agent', customerFacing: true, tools: ['knowledge.search', 'support.tickets.mine'] },
   'administrative.agent': { name: 'Administrative Agent', customerFacing: false, tools: ['knowledge.search'] },
 });
 
@@ -128,6 +130,55 @@ const TOOLS = Object.freeze({
     kind: 'read',
     // Counts only — the profile projection carries no policy-bearing fields.
     run: (store, { userId }) => getCustomerProfile(store, { userId }),
+  },
+  'support.service.status': {
+    kind: 'read',
+    // The customer's own services with their stored statuses — verbatim, no inference.
+    run: async (store, { userId }) => {
+      try {
+        return { status: 'executed', data: await listOwnServices(store, userId) };
+      } catch (error) {
+        return { status: 'failed', error: String(error?.message ?? error) };
+      }
+    },
+  },
+  'support.deployments.check': {
+    kind: 'read',
+    // Owner-scoped stuck + recently failed deployments (7-day failure window).
+    run: async (store, { userId }) => {
+      const [stuck, failed] = await Promise.all([
+        listStuckDeployments(store, { userId, minutes: 60 }),
+        listFailedDeployments(store, { userId, days: 7 }),
+      ]);
+      if (stuck.status !== 'executed' || failed.status !== 'executed') {
+        return { status: 'failed', error: 'QUERY_FAILED' };
+      }
+      return { status: 'executed', data: { stuck: stuck.data, failed: failed.data } };
+    },
+  },
+  'support.dns.records': {
+    kind: 'read',
+    // Records of a zone the caller owns (dns_zones.user_id) — another customer's zone
+    // simply does not resolve, exactly like a zone that does not exist.
+    run: async (store, { userId, params }) => {
+      try {
+        const data = await listOwnDnsRecords(store, userId, params.domain);
+        if (!data) return { status: 'failed', error: 'invalid_domain' };
+        return { status: 'executed', data };
+      } catch (error) {
+        return { status: 'failed', error: String(error?.message ?? error) };
+      }
+    },
+  },
+  'support.tickets.mine': {
+    kind: 'read',
+    run: async (store, { userId }) => {
+      try {
+        return { status: 'executed', data: await listOwnTickets(store, userId) };
+      } catch (error) {
+        return { status: 'failed', error: String(error?.message ?? error) };
+      }
+    },
   },
   'catalog.options': {
     kind: 'read',
