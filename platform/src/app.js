@@ -48,6 +48,7 @@ const DOMAINS = [
   require('./domains/webhooks'),
   require('./domains/admin-billing'),
   require('./domains/admin-sms'),
+  require('./domains/herosms-webhooks'),
 
   // Hosting & services
   require('./domains/services'),

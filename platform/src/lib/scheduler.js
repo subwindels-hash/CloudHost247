@@ -19,6 +19,7 @@ const { runProvisioningCycle } = require('./provisioning-worker');
 const { runDeploymentCycle } = require('./deployment-worker');
 const { sweepPaidOrders } = require('./order-provisioning');
 const { refreshTransfer } = require('./domain-transfer-service');
+const { runSmsSessionSweep } = require('./sms-sweep');
 
 /** A transfer in any of these statuses is still in flight and wants registrar polling. */
 const IN_FLIGHT_TRANSFER_STATUSES = [
@@ -76,6 +77,7 @@ async function runDueSweeps(deps, options = {}) {
     deployments: await isolated('deployments', () => runDeploymentCycle(store, options.deployments ?? {}), errors),
     orders: await isolated('orders', () => sweepPaidOrders(store, { autoExecute: true }), errors),
     transfers: await isolated('transfers', () => refreshDueTransfers(store, deps), errors),
+    smsSessions: await isolated('sms-sessions', () => runSmsSessionSweep(deps), errors),
   };
 
   return {

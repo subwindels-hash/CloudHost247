@@ -26,6 +26,7 @@
  */
 'use strict';
 
+const { uuidv7 } = require('./ids');
 const heroSms = require('./sms-providers/hero-sms');
 const {
   HeroSmsError,
@@ -171,6 +172,37 @@ async function verifyBySms(config, options = {}, { fetchImpl, sleep, now } = {})
   };
 }
 
+/**
+ * Record a landed OTP against a session row (shared by the webhook receiver and the cron
+ * sweep). Newest wins by receivedAt: retries repeat the same SMS and are dropped as stale;
+ * a resend (newer) replaces the recorded code. Code-less deliveries and terminal sessions
+ * are ignored. Returns 'recorded' | 'stale' | 'ignored'.
+ */
+async function recordOtpReceived(deps, row, otp) {
+  if (!otp?.code || !['pending', 'code_received'].includes(row.status)) return 'ignored';
+  const incomingAt = otp.receivedAt ?? null;
+  if (row.otp_code && row.otp_received_at && incomingAt && String(row.otp_received_at) >= String(incomingAt)) {
+    return 'stale';
+  }
+  await deps.store.table('sms_verification_sessions').updateById(row.id, {
+    status: 'code_received',
+    otp_code: otp.code,
+    otp_text: otp.text ?? null,
+    otp_from: otp.from ?? null,
+    otp_received_at: incomingAt,
+  });
+  await deps.store.table('audit_logs').insert({
+    id: uuidv7(),
+    actor_id: null,
+    actor_role: 'system',
+    action: 'sms_otp_received',
+    entity_type: 'sms_verification_session',
+    entity_id: row.id,
+    after: { activationId: row.activation_id, receivedAt: incomingAt },
+  });
+  return 'recorded';
+}
+
 module.exports = {
   DEFAULT_TIMEOUT_MS,
   DEFAULT_INTERVAL_MS,
@@ -180,4 +212,5 @@ module.exports = {
   completeVerification,
   cancelVerification,
   verifyBySms,
+  recordOtpReceived,
 };

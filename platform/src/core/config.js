@@ -140,6 +140,11 @@ const envSchema = v.object({
   HERO_SMS_API_KEY: v.string().min(8).optional(),
   HERO_SMS_BASE_URL: v.string().max(300).optional(),
   HERO_SMS_ACCOUNT_BASE_URL: v.string().max(300).optional(),
+  // Inbound OTP push (src/domains/herosms-webhooks.js) has no signature scheme: either the
+  // documented source-IP allowlist applies, or — behind a proxy, where the socket peer is the
+  // proxy — a shared secret the operator puts in the configured webhook URL. Secret wins when set.
+  HERO_SMS_WEBHOOK_SECRET: v.string().min(16).optional(),
+  HERO_SMS_WEBHOOK_SOURCE_IPS: v.string().max(500).optional(),
 
   // --- passkeys / WebAuthn (optional) ---
   // Origins the browser may complete a ceremony on, in addition to APP_URL's own origin (for
