@@ -5,7 +5,7 @@ import { isTokenRevoked } from '../db/revoked-tokens';
 import { touchAuthSession } from '../db/auth-sessions';
 import { findUserById } from '../db/users';
 import { findSupportSessionById, isSupportSessionActive } from '../db/support-sessions';
-import { UnauthorizedError } from './errors';
+import { EmailVerificationRequiredError, UnauthorizedError } from './errors';
 import { verifyAuthToken, type AuthTokenClaims } from './jwt';
 
 export interface AuthenticatedRequestContext extends AuthTokenClaims {
@@ -30,6 +30,17 @@ function extractBearerToken(request: FastifyRequest): string {
   return header.slice('Bearer '.length);
 }
 
+export interface AuthenticateOptions {
+  /**
+   * Accept a caller whose email address is not verified. Default false: every route denies
+   * unverified accounts, whatever their role, unless it opts in here. The complete list of routes
+   * that do is the set an unverified person needs in order to become verified or leave (all in
+   * src/routes/auth.ts): GET /api/auth/me, POST /api/auth/logout, and
+   * POST /api/auth/email-verification/{resend,change-email}. Do not add to it for convenience.
+   */
+  allowUnverified?: boolean;
+}
+
 /**
  * Shared authentication check used by every protected route. Verifies the JWT signature/expiry,
  * then checks the DB-backed revocation list so a token that was explicitly logged out via
@@ -37,9 +48,44 @@ function extractBearerToken(request: FastifyRequest): string {
  * re-verifies the user against the database (current status, and — Phase 4 — current
  * password_changed_at) rather than trusting only what was baked into the token at login time.
  */
-export async function authenticate(request: FastifyRequest, env: Env, pool: Queryable): Promise<AuthenticatedRequestContext> {
-  const token = extractBearerToken(request);
+export async function authenticate(
+  request: FastifyRequest,
+  env: Env,
+  pool: Queryable,
+  options: AuthenticateOptions = {}
+): Promise<AuthenticatedRequestContext> {
+  return authenticateToken(extractBearerToken(request), env, pool, options);
+}
 
+/**
+ * For public endpoints that merely personalise themselves for a signed-in caller. No token, or a
+ * token for an unverified account, means "anonymous": an unverified person gets exactly what any
+ * stranger gets and none of their account data. An invalid, expired or revoked token still throws.
+ */
+export async function authenticateOptional(
+  request: FastifyRequest,
+  env: Env,
+  pool: Queryable
+): Promise<AuthenticatedRequestContext | null> {
+  if (!request.headers.authorization) return null;
+  try {
+    return await authenticate(request, env, pool);
+  } catch (error) {
+    if (error instanceof EmailVerificationRequiredError) return null;
+    throw error;
+  }
+}
+
+/**
+ * The check itself, for the one transport that cannot send an Authorization header (EventSource, see
+ * src/routes/deployments.ts). Everything else goes through `authenticate`.
+ */
+export async function authenticateToken(
+  token: string,
+  env: Env,
+  pool: Queryable,
+  options: AuthenticateOptions = {}
+): Promise<AuthenticatedRequestContext> {
   let claims: AuthTokenClaims;
   try {
     claims = verifyAuthToken(env, token);
@@ -126,6 +172,15 @@ export async function authenticate(request: FastifyRequest, env: Env, pool: Quer
     }
     supportSessionId = session.id;
     actingAdminId = session.admin_id;
+  }
+
+  // --- Email verification ----------------------------------------------------------------------
+  // Mandatory for every role, in addition to (never instead of) role checks: requireRole() calls
+  // this function first, so an unverified administrator is refused before their role is considered.
+  // Read from the row loaded above, not from the JWT, so verifying unlocks existing sessions at once
+  // and losing verification (an approved account recovery) locks them at once.
+  if (!user.email_verified_at && !options.allowUnverified) {
+    throw new EmailVerificationRequiredError();
   }
 
   // Refresh the session inventory's `last_seen_at` (Phase 6 security), throttled inside

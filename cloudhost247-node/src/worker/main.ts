@@ -7,12 +7,14 @@ import { processNextJob, recoverOrphanedJobs, type JobContext } from './handlers
 import {
   SECURITY_NUMBER_SWEEP_INTERVAL_MS,
   SECURITY_PIN_SWEEP_INTERVAL_MS,
+  UNVERIFIED_ACCOUNT_SWEEP_INTERVAL_MS,
   scheduleHealthChecks,
   sweepExpiredSupportSessions,
   sweepSecurityNumbers,
   sweepSecurityPinNotices,
   sweepSecurityPins,
   sweepSubscriptions,
+  sweepUnverifiedAccounts,
 } from './sweeps';
 import { sweepOperatingSystemLifecycle } from '../services/os-lifecycle-service';
 import { sweepScheduledTerminations } from '../services/server-termination-service';
@@ -93,6 +95,7 @@ interface WorkerSchedule {
   lastImageRevalidation: number;
   lastSecurityNumberSweep: number;
   lastSecurityPinSweep: number;
+  lastUnverifiedAccountSweep: number;
   lastRevenueGuardianSweep: number;
   lastFraudSentinelSweep: number;
   lastCloudflareSweep: number;
@@ -120,6 +123,7 @@ function createWorkerSchedule(): WorkerSchedule {
     lastImageRevalidation: 0,
     lastSecurityNumberSweep: 0,
     lastSecurityPinSweep: 0,
+    lastUnverifiedAccountSweep: 0,
     lastRevenueGuardianSweep: 0,
     lastFraudSentinelSweep: 0,
     lastCloudflareSweep: 0,
@@ -192,6 +196,19 @@ async function runWorkerCycle(
       logger.log(
         `[worker:${ctx.workerId}] scheduled termination due for ${terminated.name}: ${terminated.jobId ? `job ${terminated.jobId}` : 'retired without a provider resource'}`
       );
+    }
+  }
+  if (now - schedule.lastUnverifiedAccountSweep >= UNVERIFIED_ACCOUNT_SWEEP_INTERVAL_MS) {
+    schedule.lastUnverifiedAccountSweep = now;
+    const cleanup = await sweepUnverifiedAccounts(ctx.db, {
+      onError: (userId, error) =>
+        logger.error(`[worker:${ctx.workerId}] unverified-account cleanup failed for ${userId}, will retry: ${(error as Error).message}`),
+    });
+    if (!cleanup) {
+      logger.log(`[worker:${ctx.workerId}] unverified-account cleanup paused: outbound email is not configured, so nobody can verify`);
+    } else if (cleanup.deleted > 0) {
+      didWork = true;
+      logger.log(`[worker:${ctx.workerId}] deleted ${cleanup.deleted} account(s) that were not verified within five days`);
     }
   }
   if (now - schedule.lastNotificationDrain >= NOTIFICATION_OUTBOX_INTERVAL_MS) {

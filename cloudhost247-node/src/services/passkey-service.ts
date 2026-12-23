@@ -28,6 +28,14 @@ function deriveChallenge(secret: string, id: string) {
   return createHmac('sha256', secret).update(`cloudhost247:webauthn-registration:v1:${id}`).digest('base64url');
 }
 
+/**
+ * Our challenges are base64url text, and the browser returns them as such. The library encodes a
+ * STRING challenge a second time, so it must be given the bytes, or no response ever matches.
+ */
+export function challengeBytes(challenge: string): Uint8Array<ArrayBuffer> {
+  return new Uint8Array(Buffer.from(challenge, 'base64url'));
+}
+
 export function relyingParty(env: Pick<Env, 'APP_URL'>): { rpID: string; origin: string } {
   const url = new URL(env.APP_URL);
   if (url.protocol !== 'https:' && url.hostname !== 'localhost') throw new Error('Passkeys require an HTTPS APP_URL');
@@ -53,7 +61,7 @@ export async function beginPasskeyRegistration(
   const challenge = deriveChallenge(env.JWT_SECRET, id);
   const options = await generateRegistrationOptions({
     rpName: RP_NAME, rpID, userID: Buffer.from(user.id), userName: user.email, userDisplayName: user.fullName,
-    challenge, attestationType: 'none',
+    challenge: challengeBytes(challenge), attestationType: 'none',
     authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' },
     excludeCredentials: existing.rows.map((row) => ({ id: row.credential_id, transports: row.transports })),
   });
@@ -82,8 +90,8 @@ export async function finishPasskeyRegistration(
     const expectedChallenge = deriveChallenge(env.JWT_SECRET, input.challengeId);
     const verification = await verifyRegistrationResponse({
       response: input.response, expectedChallenge, expectedOrigin: origin, expectedRPID: rpID, requireUserVerification: true,
-    });
-    if (!verification.verified || !verification.registrationInfo) return null;
+    }).catch(() => null); // The library throws on a response that does not check out. That is a refusal, not a server error.
+    if (!verification?.verified || !verification.registrationInfo) return null;
     const info = verification.registrationInfo;
     const credential = info.credential;
     await tx.query(`UPDATE webauthn_registration_challenges SET used_at=now() WHERE id=$1`, [input.challengeId]);

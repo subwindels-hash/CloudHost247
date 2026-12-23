@@ -19,7 +19,7 @@ import type { FastifyRequest } from 'fastify';
 import type { Env } from '../../config/env';
 import type { Queryable } from '../../db/types';
 import type { AuthenticatedRequestContext } from '../../lib/require-auth';
-import { authenticate } from '../../lib/require-auth';
+import { authenticate, authenticateOptional } from '../../lib/require-auth';
 import { UnauthorizedError } from '../../lib/errors';
 import { ToolError, type ToolSuccessEnvelope } from './errors';
 import { cacheKey, withCache } from './cache';
@@ -74,16 +74,14 @@ export function callerFromAuth(auth: AuthenticatedRequestContext | null, ip: str
 /**
  * Authenticates when the request carries a bearer token, stays anonymous when it does not, and
  * never silently downgrades a malformed/expired token to anonymous (that would let a revoked
- * session keep using the tool).
+ * session keep using the tool). A valid session whose email is not verified counts as anonymous.
  */
 export async function optionalAuth(
   request: FastifyRequest,
   env: Env,
   pool: Queryable
 ): Promise<AuthenticatedRequestContext | null> {
-  const header = request.headers.authorization;
-  if (!header) return null;
-  return authenticate(request, env, pool);
+  return authenticateOptional(request, env, pool);
 }
 
 export async function resolveCaller(
@@ -94,6 +92,11 @@ export async function resolveCaller(
 ): Promise<{ caller: ToolCaller; auth: AuthenticatedRequestContext | null }> {
   const auth = await optionalAuth(request, env, pool);
 
+  if (!auth && request.headers.authorization && (tool.authRequired || tool.visibility === 'admin')) {
+    // Signed in but unverified: answer with the real reason (403 EMAIL_VERIFICATION_REQUIRED), not
+    // "sign in", which the person has already done.
+    await authenticate(request, env, pool);
+  }
   if (tool.authRequired && !auth) {
     throw new UnauthorizedError('Sign in to CloudHost247 to use this tool.');
   }

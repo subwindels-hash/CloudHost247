@@ -84,7 +84,7 @@ export async function runPaymentAuthorizationChecks(
   async function makeUser(role: 'customer' | 'admin' | 'super_admin') {
     const id = randomUUID();
     const email = `${role}-${id}@example.com`;
-    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role) VALUES ($1,$2,'x','T',$3)`, [
+    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role, email_verified_at) VALUES ($1,$2,'x','T',$3,now())`, [
       id,
       email,
       role,

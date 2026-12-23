@@ -197,8 +197,8 @@ describe('WHMCS identity API (/api/v1/account/whmcs)', () => {
     const app = buildTestApp(fake.deps);
 
     const blocked = await app.inject({ method: 'POST', url: '/api/v1/account/whmcs/link', headers: auth(unverified.token) });
-    expect(blocked.statusCode).toBe(409);
-    expect(blocked.json().message).toContain('Verify your email');
+    expect(blocked.statusCode).toBe(403);
+    expect(blocked.json().error).toBe('EMAIL_VERIFICATION_REQUIRED');
     expect(fake.requests).toHaveLength(0);
 
     const stranger = await createCustomer({ email: 'nobody@example.com' });

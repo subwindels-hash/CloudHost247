@@ -18,7 +18,7 @@ describe('orchestration HTTP entry-point authorization', () => {
 
   async function createUser(role: string) {
     const id = randomUUID(), email = `${id}@entry-auth.test`;
-    await db.query(`INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'hash','Test User',$3)`, [id, email, role]);
+    await db.query(`INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'hash','Test User',$3, now())`, [id, email, role]);
     return { id, token: signAuthToken(env, { sub: id, role, email }) };
   }
   beforeAll(async () => {

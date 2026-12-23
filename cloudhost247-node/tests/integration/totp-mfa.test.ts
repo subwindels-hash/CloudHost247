@@ -4,6 +4,7 @@ import { loadEnv } from '../../src/config/env';
 import { buildApp } from '../../src/app';
 import { PgliteClient } from '../../database/db-client';
 import { migrateUp } from '../../database/migrate';
+import { registerAndLogin } from '../helpers/register-account';
 import { __private__ as mfaPrivate } from '../../src/services/totp-mfa-service';
 import { updatePasswordHash } from '../../src/db/users';
 
@@ -26,13 +27,7 @@ describe('TOTP multi-factor authentication', () => {
 
   it('enrolls encrypted TOTP, gates login, supports one-use recovery, and allows step-up disable', async () => {
     const app = buildApp(env, { serveFrontend: false, pool: db });
-    const registration = await app.inject({
-      method: 'POST',
-      url: '/api/auth/register',
-      payload: { email: 'mfa@example.com', password: 'correct-horse-battery', fullName: 'Mfa Example' },
-    });
-    expect(registration.statusCode).toBe(201);
-    const initial = registration.json() as { token: string; user: { id: string } };
+    const initial = await registerAndLogin(app, db, { email: 'mfa@example.com', password: 'correct-horse-battery', fullName: 'Mfa Example' });
 
     const begun = await app.inject({
       method: 'POST',

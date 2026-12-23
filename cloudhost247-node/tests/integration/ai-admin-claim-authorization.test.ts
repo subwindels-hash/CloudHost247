@@ -17,7 +17,7 @@ describe('administrative task claim authorization', () => {
     await migrateUp(new PgliteClient(db), { isProduction: false });
     await seedAgentRegistry(db);
     actor = randomUUID();
-    await db.query(`INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'hash','Admin','admin')`, [actor, `${actor}@claim.test`]);
+    await db.query(`INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'hash','Admin','admin', now())`, [actor, `${actor}@claim.test`]);
     agentId = (await getAgentBySlug(db, 'collector'))!.id;
   });
   afterAll(async () => { await db.close(); });

@@ -64,10 +64,10 @@ describe('server cancellation and termination', () => {
   beforeAll(async () => {
     db = new PGlite();
     await migrateUp(new PgliteClient(db), { isProduction: false });
-    const owner = await createUser(db, {
+    const owner = await createUser(db, { emailVerifiedAt: new Date(),
       id: randomUUID(), email: `cancel-${randomUUID()}@example.com`, passwordHash: 'hash', fullName: 'Cancelling Customer',
     });
-    const stranger = await createUser(db, {
+    const stranger = await createUser(db, { emailVerifiedAt: new Date(),
       id: randomUUID(), email: `nosy-${randomUUID()}@example.com`, passwordHash: 'hash', fullName: 'Nosy Customer',
     });
     ownerId = owner.id;

@@ -307,6 +307,7 @@ export interface AdminCustomerSummaryDTO {
   customerId: string | null;
   phone: string | null;
   deletedAt: string | null;
+  emailVerified: boolean;
 }
 
 export function toAdminCustomerSummaryDTO(user: UserRecord): AdminCustomerSummaryDTO {
@@ -321,6 +322,7 @@ export function toAdminCustomerSummaryDTO(user: UserRecord): AdminCustomerSummar
     customerId: user.customer_id ?? null,
     phone: user.phone ?? null,
     deletedAt: user.deleted_at ?? null,
+    emailVerified: Boolean(user.email_verified_at),
   };
 }
 
@@ -338,6 +340,9 @@ export interface AdminUserDetailDTO extends AdminCustomerSummaryDTO {
   country: string | null;
   updatedAt: string;
   hasProfileImage: boolean;
+  /** When the account is deleted if it is still unverified. Null = no automatic deletion. */
+  accountDeletionScheduledAt: string | null;
+  deletionHoldReason: string | null;
 }
 
 export function toAdminUserDetailDTO(user: UserRecord, hasProfileImage = false): AdminUserDetailDTO {
@@ -350,5 +355,7 @@ export function toAdminUserDetailDTO(user: UserRecord, hasProfileImage = false):
     country: user.country ?? null,
     updatedAt: user.updated_at,
     hasProfileImage,
+    accountDeletionScheduledAt: user.email_verified_at ? null : user.account_deletion_scheduled_at ?? null,
+    deletionHoldReason: user.deletion_hold_reason ?? null,
   };
 }

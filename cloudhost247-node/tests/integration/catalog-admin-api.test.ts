@@ -45,7 +45,7 @@ describe('catalog administration API (/api/v1/admin/catalog)', () => {
   async function createUserWithRole(role: 'customer' | 'admin' | 'super_admin'): Promise<{ userId: string; token: string }> {
     const userId = randomUUID();
     await db.query(
-      `INSERT INTO users (id, email, password_hash, full_name, role) VALUES ($1, $2, $3, $4, $5)`,
+      `INSERT INTO users (id, email, password_hash, full_name, role, email_verified_at) VALUES ($1, $2, $3, $4, $5, now())`,
       [userId, `${role}-${userId}@example.com`, 'not-a-real-hash', 'Test User', role]
     );
     const token = signAuthToken(env, { sub: userId, role, email: `${role}-${userId}@example.com` });

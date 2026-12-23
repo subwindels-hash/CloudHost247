@@ -32,7 +32,7 @@ describe('external-effect outbox for approval executions', () => {
   async function user(role: string) {
     const userId = randomUUID();
     await db.query(
-      `INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'hash','Outbox User',$3)`,
+      `INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'hash','Outbox User',$3, now())`,
       [userId, `${userId}@outbox.test`, role],
     );
     return { userId, token: signAuthToken(env, { sub: userId, role, email: `${userId}@outbox.test` }) };
@@ -47,7 +47,7 @@ describe('external-effect outbox for approval executions', () => {
     staff = await user('staff');
     alice = randomUUID();
     await db.query(
-      `INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'hash','Alice','customer')`,
+      `INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'hash','Alice','customer', now())`,
       [alice, `${alice}@outbox.test`],
     );
   });

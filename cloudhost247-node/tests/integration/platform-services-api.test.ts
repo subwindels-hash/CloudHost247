@@ -62,7 +62,7 @@ describe('CLOUDHOST247 platform services', () => {
   ) {
     const id = randomUUID();
     const hash = await hashPassword('password123');
-    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role) VALUES ($1,$2,$3,$4,$5)`, [
+    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role, email_verified_at) VALUES ($1,$2,$3,$4,$5, now())`, [
       id,
       email,
       hash,

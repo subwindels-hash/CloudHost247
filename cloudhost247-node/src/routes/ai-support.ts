@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { Env } from '../config/env';
 import type { Queryable } from '../db/types';
 import { getPool } from '../db/pool';
-import { authenticate, type AuthenticatedRequestContext } from '../lib/require-auth';
+import { authenticateOptional, type AuthenticatedRequestContext } from '../lib/require-auth';
 import { requireRole, type AuthorizedRequestContext } from '../lib/require-role';
 import { ConflictError, NotFoundError, ValidationError } from '../lib/errors';
 import { auditRequest } from '../lib/audit';
@@ -32,8 +32,7 @@ function parse<T>(schema: z.ZodType<T>, value: unknown): T {
 }
 
 async function optionalAuth(request: FastifyRequest, env: Env, db: Queryable): Promise<AuthenticatedRequestContext | null> {
-  if (!request.headers.authorization) return null;
-  return authenticate(request, env, db);
+  return authenticateOptional(request, env, db);
 }
 
 function visitorToken(request: FastifyRequest): string {

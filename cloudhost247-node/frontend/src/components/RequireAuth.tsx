@@ -13,13 +13,20 @@ import { useAuthState } from '../layout/useAuthState';
  * locally but has actually expired or been revoked server-side is caught by apiFetch's centralized
  * 401 handling (lib/api.ts), which clears the local session and lets this guard redirect on the
  * next render.
+ *
+ * An unverified account goes to /verify-email. Editing the stored flag gains nothing: the first API
+ * call is refused with 403 EMAIL_VERIFICATION_REQUIRED, which sets the flag back (lib/api.ts).
  */
 export default function RequireAuth() {
-  const { token } = useAuthState();
+  const { token, user } = useAuthState();
   const location = useLocation();
 
+  const from = `${location.pathname}${location.search}${location.hash}`;
   if (!token) {
-    return <Navigate to="/login" replace state={{ from: `${location.pathname}${location.search}${location.hash}` }} />;
+    return <Navigate to="/login" replace state={{ from }} />;
+  }
+  if (user?.emailVerified === false) {
+    return <Navigate to="/verify-email" replace state={{ from }} />;
   }
 
   return <Outlet />;

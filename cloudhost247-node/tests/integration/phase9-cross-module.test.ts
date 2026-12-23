@@ -90,7 +90,7 @@ describe('Phase 9 — cross-module lifecycle & failure paths [integration]', () 
 
   async function seedCustomer() {
     const userId = randomUUID();
-    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role) VALUES ($1,$2,$3,$4,'customer')`, [
+    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role, email_verified_at) VALUES ($1,$2,$3,$4,'customer', now())`, [
       userId,
       `p9-${randomUUID().slice(0, 8)}@example.com`,
       await hashPassword('correct-horse-battery'),
@@ -327,7 +327,7 @@ describe('Phase 9 — cross-module lifecycle & failure paths [integration]', () 
         SERVER_AGENT_SHARED_SECRET: 's'.repeat(32),
       } as NodeJS.ProcessEnv);
       await client.exec(
-        `INSERT INTO users (id, email, password_hash, full_name, role, status) VALUES ('${sslUserId}', 'p9ssl-${randomUUID().slice(0, 6)}@example.com', 'hash', 'P9 SSL', 'customer', 'active') ON CONFLICT (id) DO NOTHING`
+        `INSERT INTO users (id, email, password_hash, full_name, role, status, email_verified_at) VALUES ('${sslUserId}', 'p9ssl-${randomUUID().slice(0, 6)}@example.com', 'hash', 'P9 SSL', 'customer', 'active', now()) ON CONFLICT (id) DO NOTHING`
       );
       app2 = buildApp(env, { serveFrontend: false, pool: client as never });
       userToken = signAuthToken(env, { sub: sslUserId, email: 'p9ssl@example.com', role: 'customer' });

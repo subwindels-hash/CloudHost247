@@ -10,7 +10,7 @@
  * Development convenience ONLY. No production code path imports this; it is never deployed.
  */
 import { PGlite } from '@electric-sql/pglite';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { loadEnv } from '../src/config/env';
 import { buildApp } from '../src/app';
@@ -18,6 +18,7 @@ import { PgliteClient } from '../database/db-client';
 import { migrateUp } from '../database/migrate';
 import { syncWebsiteKnowledge } from '../src/ai-website/knowledge-sync';
 import { knowledgeIndexReady } from '../src/ai-website/website-knowledge-repo';
+import { deliverAuthEmailOutbox } from '../src/services/auth-recovery-service';
 
 const DATA_DIR = process.env.PGLITE_DATA_DIR ?? path.join(process.cwd(), '.dev-db-pg');
 const PORT = Number(process.env.PORT ?? 3000);
@@ -109,7 +110,28 @@ async function main() {
   // eslint-disable-next-line no-console
   console.log(`[dev-server] API listening on 0.0.0.0:${PORT}`);
 
+  // Accounts are locked until the emailed link is opened, and no worker or mail relay runs here. So
+  // write each message to a local, gitignored folder instead. A configured relay is left alone.
+  const mailDir = path.join(process.cwd(), '.dev-mail');
+  const mailTimer = process.env.NOTIFICATION_EMAIL_WEBHOOK_URL ? undefined : setInterval(() => {
+    deliverAuthEmailOutbox(db, {
+      env,
+      source: { NOTIFICATION_EMAIL_WEBHOOK_URL: 'dev:file', NOTIFICATION_EMAIL_WEBHOOK_TOKEN: 'dev' } as NodeJS.ProcessEnv,
+      fetchImpl: async (_url, init) => {
+        const mail = JSON.parse(String(init?.body)) as { to: string; subject: string; text: string; html?: string };
+        mkdirSync(mailDir, { recursive: true });
+        const file = path.join(mailDir, `${Date.now()}-${mail.to.replace(/[^\w.@-]/g, '_')}.${mail.html ? 'html' : 'txt'}`);
+        writeFileSync(file, mail.html ?? mail.text);
+        // eslint-disable-next-line no-console
+        console.log(`[dev-server] "${mail.subject}" for ${mail.to} written to ${file}`);
+        return new Response(null, { status: 202 });
+      },
+    // eslint-disable-next-line no-console
+    }).catch((error) => console.error('[dev-server] could not write queued mail', error));
+  }, 3000);
+
   const shutdown = async () => {
+    clearInterval(mailTimer);
     await app.close();
     await db.close();
     process.exit(0);

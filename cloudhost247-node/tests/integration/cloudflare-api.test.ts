@@ -64,7 +64,7 @@ describe('Cloudflare subsystem (/api/v1/cloudflare, /api/v1/admin/cloudflare)', 
   async function createUser(email: string, role: 'customer' | 'admin' | 'super_admin' = 'customer') {
     const id = randomUUID();
     const hash = await hashPassword('password12345');
-    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role) VALUES ($1,$2,$3,$4,$5)`, [
+    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role, email_verified_at) VALUES ($1,$2,$3,$4,$5, now())`, [
       id, email, hash, `User ${email}`, role,
     ]);
     return { id, email, role, token: signAuthToken(env, { sub: id, email, role }) };

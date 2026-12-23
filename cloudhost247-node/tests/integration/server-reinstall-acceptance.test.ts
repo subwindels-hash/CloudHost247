@@ -118,7 +118,7 @@ describe('acceptance: order, provision, then reinstall onto another operating sy
     db = new PGlite();
     await migrateUp(new PgliteClient(db), { isProduction: false });
 
-    const user = await createUser(db, {
+    const user = await createUser(db, { emailVerifiedAt: new Date(),
       id: randomUUID(),
       email: `acceptance-${randomUUID()}@example.com`,
       passwordHash: 'hash',
@@ -236,7 +236,7 @@ describe('acceptance: order, provision, then reinstall onto another operating sy
     expect(architectureChange.statusCode).toBe(400);
     expect(architectureChange.json().message).toContain('cannot change the server architecture');
 
-    const intruder = await createUser(db, { id: randomUUID(), email: `intruder-${randomUUID()}@example.com`, passwordHash: 'hash', fullName: 'Intruder' });
+    const intruder = await createUser(db, { emailVerifiedAt: new Date(), id: randomUUID(), email: `intruder-${randomUUID()}@example.com`, passwordHash: 'hash', fullName: 'Intruder' });
     const stolen = await app.inject({
       method: 'POST', url: `/api/v1/servers/${serverId}/reinstall`,
       headers: { authorization: `Bearer ${signAuthToken(env, { sub: intruder.id, role: 'customer', email: intruder.email })}` },

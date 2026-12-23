@@ -61,7 +61,7 @@ describe('Support ticket attachments [integration]', () => {
     const id = randomUUID();
     const email = `att-${randomUUID().slice(0, 8)}@example.com`;
     await client.query(
-      `INSERT INTO users (id, email, password_hash, full_name, role, status) VALUES ($1,$2,$3,'U',$4,'active')`,
+      `INSERT INTO users (id, email, password_hash, full_name, role, status, email_verified_at) VALUES ($1,$2,$3,'U',$4,'active', now())`,
       [id, email, await hashPassword('x'), role]
     );
     return { id, email, token: signAuthToken(env, { sub: id, email, role }) };

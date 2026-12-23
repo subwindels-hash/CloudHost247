@@ -202,6 +202,8 @@ describe('migration runner against the real database/migrations SQL files', () =
     '0135_create_web_chat.sql',
     '0136_web_chat_ai.sql',
     '0137_web_chat_ai_envelope.sql',
+    '0138_enforce_email_verification.sql',
+    '0139_hide_registered_emails.sql',
 ];
 
   it('quarantines legacy unprocessed events with workflow history on claim upgrade', async () => {

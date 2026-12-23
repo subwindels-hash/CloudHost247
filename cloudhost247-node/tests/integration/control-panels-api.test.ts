@@ -31,10 +31,10 @@ describe('Control Panels API & Catalog Integration', () => {
 
     // Seed test admin and customer users
     await client.exec(`
-      INSERT INTO users (id, email, password_hash, full_name, role, status)
+      INSERT INTO users (id, email, password_hash, full_name, role, status, email_verified_at)
       VALUES 
-        ('${adminId}', 'admin@cloudhost247.com', 'hash', 'Admin User', 'admin', 'active'),
-        ('${customerId}', 'customer@cloudhost247.com', 'hash', 'Customer User', 'customer', 'active');
+        ('${adminId}', 'admin@cloudhost247.com', 'hash', 'Admin User', 'admin', 'active', now()),
+        ('${customerId}', 'customer@cloudhost247.com', 'hash', 'Customer User', 'customer', 'active', now());
     `);
 
     adminToken = signAuthToken(env, { sub: adminId, email: 'admin@cloudhost247.com', role: 'admin' });

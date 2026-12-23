@@ -37,17 +37,17 @@ describe('admin infrastructure operations', () => {
     setKeyRingForTesting(buildKeyRing(encryptionKey));
     db = new PGlite();
     await migrateUp(new PgliteClient(db), { isProduction: false });
-    const admin = await createUser(db, {
+    const admin = await createUser(db, { emailVerifiedAt: new Date(),
       id: randomUUID(), email: `admin-${randomUUID()}@example.com`, passwordHash: 'hash', fullName: 'Admin',
     });
     await db.query(`UPDATE users SET role='admin' WHERE id=$1`, [admin.id]);
     adminToken = signAuthToken(env, { sub: admin.id, role: 'admin', email: admin.email });
-    const superAdmin = await createUser(db, {
+    const superAdmin = await createUser(db, { emailVerifiedAt: new Date(),
       id: randomUUID(), email: `super-admin-${randomUUID()}@example.com`, passwordHash: 'hash', fullName: 'Super Admin',
     });
     await db.query(`UPDATE users SET role='super_admin' WHERE id=$1`, [superAdmin.id]);
     superAdminToken = signAuthToken(env, { sub: superAdmin.id, role: 'super_admin', email: superAdmin.email });
-    const customer = await createUser(db, {
+    const customer = await createUser(db, { emailVerifiedAt: new Date(),
       id: randomUUID(), email: `customer-${randomUUID()}@example.com`, passwordHash: 'hash', fullName: 'Customer',
     });
     customerToken = signAuthToken(env, { sub: customer.id, role: 'customer', email: customer.email });

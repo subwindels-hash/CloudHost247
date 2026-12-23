@@ -49,7 +49,7 @@ describe('Phase 13 — adversarial readiness [integration]', () => {
   async function seedUser(role: 'customer' | 'admin' = 'customer') {
     const id = randomUUID();
     const email = `p13-${randomUUID().slice(0, 8)}@example.com`;
-    await client.query(`INSERT INTO users (id, email, password_hash, full_name, role, status) VALUES ($1,$2,$3,'P13',$4,'active')`, [
+    await client.query(`INSERT INTO users (id, email, password_hash, full_name, role, status, email_verified_at) VALUES ($1,$2,$3,'P13',$4,'active', now())`, [
       id,
       email,
       await hashPassword('correct-horse-battery'),

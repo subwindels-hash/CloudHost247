@@ -31,10 +31,10 @@ describe('DNS Management API Integration', () => {
 
     // Seed test users
     await client.exec(`
-      INSERT INTO users (id, email, password_hash, full_name, role, status)
+      INSERT INTO users (id, email, password_hash, full_name, role, status, email_verified_at)
       VALUES 
-        ('${user1Id}', 'user1@example.com', 'hash', 'User One', 'customer', 'active'),
-        ('${user2Id}', 'user2@example.com', 'hash', 'User Two', 'customer', 'active');
+        ('${user1Id}', 'user1@example.com', 'hash', 'User One', 'customer', 'active', now()),
+        ('${user2Id}', 'user2@example.com', 'hash', 'User Two', 'customer', 'active', now());
     `);
 
     user1Token = signAuthToken(env, { sub: user1Id, email: 'user1@example.com', role: 'customer' });

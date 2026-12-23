@@ -19,6 +19,12 @@ export interface UserRecord {
   email_verified_at: string | null;
   /** Monotonic JWT session generation; increments with every password change (0059 migration). */
   auth_session_version: number;
+  /** When an account that is still unverified is soft-deleted (0138). NULL = never. */
+  account_deletion_scheduled_at: string | null;
+  /** Approved legal/security hold: automatic deletion skips the account while this is set (0138). */
+  deletion_hold_reason: string | null;
+  deletion_hold_at: string | null;
+  deletion_hold_by: string | null;
   /** Unique, customer-chosen login handle (0085 migration). Case-insensitive uniqueness. */
   username: string;
   username_changed_at: string | null;
@@ -52,6 +58,9 @@ export interface UserRecord {
   deleted_at: string | null;
   deleted_by: string | null;
 }
+
+/** Days an account may stay unverified after registration before it is deleted. */
+export const UNVERIFIED_ACCOUNT_LIFETIME_DAYS = 5;
 
 export type UserRole = 'customer' | 'staff' | 'admin' | 'super_admin';
 export type UserStatus = 'active' | 'suspended' | 'disabled' | 'deleted';
@@ -89,6 +98,12 @@ export async function createUser(
     /** Sealed (AES-GCM) copy of the same PIN — see src/services/security-pin-service.ts. */
     securityPinEncrypted?: string | null;
     securityPinExpiresAt?: Date | null;
+    /**
+     * Only for callers that have themselves proved ownership of the address (for example a future
+     * OAuth sign-up that has validated the provider's signed `email_verified` claim). Registration
+     * and admin creation never pass it: those accounts start unverified, with a deletion deadline.
+     */
+    emailVerifiedAt?: Date | null;
   }
 ): Promise<UserRecord> {
   return withTransaction(pool, async (tx) => {
@@ -102,12 +117,15 @@ export async function createUser(
          security_number_hash, security_number_created_at, security_number_expires_at,
          security_number_initialized,
          security_pin_hash, security_pin_salt, security_pin_encrypted,
-         security_pin_created_at, security_pin_expires_at, security_pin_version
+         security_pin_created_at, security_pin_expires_at, security_pin_version,
+         email_verified_at, account_deletion_scheduled_at
        )
        VALUES ($1, $2, $3, $4, $5, $6, $7,
                $8, CASE WHEN $8::text IS NULL THEN NULL ELSE now() END, $9, $10,
                $11, $12, $13, CASE WHEN $11::text IS NULL THEN NULL ELSE now() END, $14,
-               CASE WHEN $11::text IS NULL THEN 0 ELSE 1 END)
+               CASE WHEN $11::text IS NULL THEN 0 ELSE 1 END,
+               $15::timestamptz,
+               CASE WHEN $15::timestamptz IS NULL THEN now() + ($16 || ' days')::interval END)
        RETURNING *`,
       [
         input.id,
@@ -124,6 +142,8 @@ export async function createUser(
         input.securityPinSalt ?? null,
         input.securityPinEncrypted ?? null,
         input.securityPinExpiresAt ?? null,
+        input.emailVerifiedAt ?? null,
+        String(UNVERIFIED_ACCOUNT_LIFETIME_DAYS),
       ]
     );
     const row = rows[0];
@@ -404,22 +424,48 @@ export async function softDeleteUser(pool: Queryable, id: string, deletedBy: str
   return rows[0] ?? null;
 }
 
-/** Restores a soft-deleted account (super_admin correction path). */
+/**
+ * Restores a soft-deleted account (super_admin correction path). An account that is still unverified
+ * gets a fresh deadline; keeping the old one would let the next cleanup undo the restore.
+ */
 export async function restoreUser(pool: Queryable, id: string): Promise<UserRecord | null> {
   const { rows } = await pool.query<UserRecord>(
     `UPDATE users
-        SET status = 'active', deleted_at = NULL, deleted_by = NULL, updated_at = now()
+        SET status = 'active', deleted_at = NULL, deleted_by = NULL, updated_at = now(),
+            account_deletion_scheduled_at = CASE
+              WHEN email_verified_at IS NULL AND account_deletion_scheduled_at IS NOT NULL
+              THEN now() + ($2 || ' days')::interval END
       WHERE id = $1
       RETURNING *`,
-    [id]
+    [id, String(UNVERIFIED_ACCOUNT_LIFETIME_DAYS)]
   );
   return rows[0] ?? null;
 }
 
-export async function updateUserEmail(pool: Queryable, id: string, email: string): Promise<UserRecord | null> {
+/** Whether anyone has ever held a session on this account. */
+export async function hasSignedInBefore(pool: Queryable, id: string): Promise<boolean> {
+  const { rows } = await pool.query<{ yes: boolean }>(
+    `SELECT EXISTS (SELECT 1 FROM auth_sessions WHERE user_id = $1)
+         OR EXISTS (SELECT 1 FROM auth_audit_log WHERE user_id = $1 AND event_type = 'login_success') AS yes`,
+    [id]
+  );
+  return Boolean(rows[0]?.yes);
+}
+
+export async function setDeletionHold(
+  pool: Queryable,
+  id: string,
+  hold: { reason: string; setBy: string } | null
+): Promise<UserRecord | null> {
   const { rows } = await pool.query<UserRecord>(
-    `UPDATE users SET email = $2, updated_at = now() WHERE id = $1 RETURNING *`,
-    [id, email]
+    `UPDATE users
+        SET deletion_hold_reason = $2::text,
+            deletion_hold_by = $3::uuid,
+            deletion_hold_at = CASE WHEN $2::text IS NULL THEN NULL ELSE now() END,
+            updated_at = now()
+      WHERE id = $1
+      RETURNING *`,
+    [id, hold?.reason ?? null, hold?.setBy ?? null]
   );
   return rows[0] ?? null;
 }

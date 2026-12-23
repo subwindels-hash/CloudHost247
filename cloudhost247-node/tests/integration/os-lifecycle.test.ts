@@ -42,7 +42,7 @@ describe('operating system end-of-life lifecycle', () => {
   beforeAll(async () => {
     db = new PGlite();
     await migrateUp(new PgliteClient(db), { isProduction: false });
-    const user = await createUser(db, {
+    const user = await createUser(db, { emailVerifiedAt: new Date(),
       id: randomUUID(), email: `eol-${randomUUID()}@example.com`, passwordHash: 'hash', fullName: 'EOL Customer',
     });
     customerId = user.id;
@@ -188,7 +188,7 @@ describe('operating system end-of-life lifecycle', () => {
       method: 'POST', url: '/api/v1/admin/os-lifecycle/sweep', headers: { authorization: `Bearer ${customerToken}` }, payload: {},
     })).statusCode).toBe(403);
 
-    const admin = await createUser(db, {
+    const admin = await createUser(db, { emailVerifiedAt: new Date(),
       id: randomUUID(), email: `eoladmin-${randomUUID()}@example.com`, passwordHash: 'hash', fullName: 'Admin',
     });
     await db.query(`UPDATE users SET role='admin' WHERE id=$1`, [admin.id]);

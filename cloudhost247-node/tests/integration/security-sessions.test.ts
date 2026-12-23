@@ -5,6 +5,7 @@ import { loadEnv } from '../../src/config/env';
 import { buildApp } from '../../src/app';
 import { PgliteClient } from '../../database/db-client';
 import { migrateUp } from '../../database/migrate';
+import { registerAndLogin } from '../helpers/register-account';
 import { hashPassword } from '../../src/lib/password';
 
 /**
@@ -49,19 +50,8 @@ describe('account security — sessions and security events', () => {
     return { authorization: `Bearer ${token}` };
   }
 
-  async function register(email: string, userAgent = 'AgentA') {
-    return app().inject({
-      method: 'POST',
-      url: '/api/auth/register',
-      headers: { 'user-agent': userAgent },
-      payload: { email, password: PASSWORD, fullName: 'Test Person' },
-    });
-  }
-
   async function registerOk(email: string, userAgent = 'AgentA') {
-    const res = await register(email, userAgent);
-    expect(res.statusCode, res.body).toBe(201);
-    return res.json() as { user: { id: string }; token: string };
+    return registerAndLogin(app(), db, { email, password: PASSWORD, fullName: 'Test Person' }, userAgent);
   }
 
   async function login(email: string, userAgent: string) {
@@ -86,7 +76,7 @@ describe('account security — sessions and security events', () => {
     return Number(rows[0]?.count ?? '0');
   }
 
-  it('records a session on registration and lists it as the current one', async () => {
+  it('records a session at the first login and lists it as the current one', async () => {
     const { token } = await registerOk('first@example.com', 'AgentA');
 
     const res = await sessions(token);
@@ -276,8 +266,8 @@ describe('account security — sessions and security events', () => {
     const staffEmail = `admin-${randomUUID()}@example.com`;
     const staffId = randomUUID();
     await db.query(
-      `INSERT INTO users (id, email, password_hash, full_name, role, username, customer_id)
-       VALUES ($1,$2,$3,$4,'admin',$5,$6)`,
+      `INSERT INTO users (id, email, password_hash, full_name, role, username, customer_id, email_verified_at)
+       VALUES ($1,$2,$3,$4,'admin',$5,$6, now())`,
       [staffId, staffEmail, await hashPassword(PASSWORD), 'Staff', `admin${staffId.slice(0, 8)}`, `6${String(Date.now()).slice(-8)}`]
     );
     const staffLogin = await app().inject({

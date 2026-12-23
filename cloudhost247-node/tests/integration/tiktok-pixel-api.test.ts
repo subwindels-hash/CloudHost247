@@ -36,7 +36,7 @@ describe('TikTok Pixel integration', () => {
   afterEach(async () => { await app.close(); await db.close(); vi.restoreAllMocks(); });
   async function user(role: 'admin' | 'customer' | 'staff') {
     const id = randomUUID();
-    await db.query(`INSERT INTO users(id,email,password_hash,full_name,role) VALUES($1,$2,'unused',$3,$4)`, [id, `${role}-${id}@example.test`, role, role]);
+    await db.query(`INSERT INTO users(id,email,password_hash,full_name,role,email_verified_at) VALUES($1,$2,'unused',$3,$4, now())`, [id, `${role}-${id}@example.test`, role, role]);
     return signAuthToken(env, { sub: id, email: `${role}@example.test`, role });
   }
   const auth = (token: string) => ({ authorization: `Bearer ${token}` });
@@ -98,7 +98,7 @@ describe('TikTok Pixel integration', () => {
     let userId: string; let orderId: string; let invoiceId: string; let paymentId: string; let cookie: string; let csrf: string;
     beforeEach(async () => {
       userId = randomUUID(); orderId = randomUUID(); invoiceId = randomUUID(); paymentId = randomUUID();
-      await db.query(`INSERT INTO users(id,email,password_hash,full_name,role) VALUES($1,'buyer@example.test','unused','Buyer','customer')`, [userId]);
+      await db.query(`INSERT INTO users(id,email,password_hash,full_name,role,email_verified_at) VALUES($1,'buyer@example.test','unused','Buyer','customer', now())`, [userId]);
       await db.query(`INSERT INTO orders(id,user_id,currency,subtotal_amount,total_amount,status,payment_status) VALUES($1,$2,'NGN',1500,1500,'pending','unpaid')`, [orderId, userId]);
       await db.query(`INSERT INTO order_items(id,order_id,product_name_snapshot,plan_name_snapshot,billing_period,quantity,unit_price_amount,currency,line_total_amount,metadata) VALUES($1,$2,'Hosting','Starter','monthly',2,750,'NGN',1500,$3)`, [randomUUID(), orderId, JSON.stringify({ kind: 'platform_plan', serviceKind: 'website_builder', planCode: 'starter' })]);
       await db.query(`INSERT INTO invoices(id,order_id,user_id,invoice_number,status,currency,subtotal_amount,total_amount,due_date) VALUES($1,$2,$3,'INV-TT','unpaid','NGN',1500,1500,now()+interval '7 days')`, [invoiceId, orderId, userId]);

@@ -41,7 +41,7 @@ describe('billing API (/api/v1/invoices)', () => {
   async function createCustomer(email: string, password = 'correct-horse-battery'): Promise<{ userId: string; token: string }> {
     const userId = randomUUID();
     const passwordHash = await hashPassword(password);
-    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role) VALUES ($1, $2, $3, $4, 'customer')`, [
+    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role, email_verified_at) VALUES ($1, $2, $3, $4, 'customer', now())`, [
       userId,
       email,
       passwordHash,

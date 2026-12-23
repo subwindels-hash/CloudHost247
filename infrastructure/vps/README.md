@@ -100,7 +100,7 @@ The application requires **Node ≥ 20.9** (`cloudhost247-node/package.json`
 The setup script therefore installs **Node.js 22 LTS from NodeSource**.
 
 Why 22 and not 24: 22 is what the platform's CI matrix and lockfile are proven
-against (`node-platform.yml` tests 22.12.0 and 24.8.0), and 22 is still an LTS
+against (`node-platform.yml` tests 22.22.3 and 24.8.0), and 22 is still an LTS
 line. Node 24 also works for the app, but 22 is the conservative default for a
 production host — raise `NODE_MAJOR` in the setup script if you need 24. Pin the
 **exact** version in the app's `engines`/`.nvmrc` rather than trusting "22".

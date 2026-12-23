@@ -6,7 +6,7 @@
  * virtual passkey authenticator through the REAL UI and API — no challenge-issuance shortcuts,
  * no mocked ceremony responses, no authenticator simulation at the HTTP layer.
  *
- *   1. Register → login (UI, incl. terms gate)
+ *   1. Register → open the emailed verification link → log in → dashboard (UI, incl. terms gate)
  *   2. Passkey REGISTRATION via /account UI + virtual authenticator (real attestation)
  *   3. Passkey AUTHENTICATION via the /login "Use a passkey" flow (real assertion)
  *   4. Passkey REVOCATION via UI → the deleted credential can no longer sign in (401)
@@ -15,7 +15,9 @@
  *   7. MFA recovery — a saved RECOVERY CODE completes the MFA login challenge
  *   8. Account recovery — reset request UX is byte-identical for known/unknown accounts
  *
- * Requires the FULL stack (API :3000 + dev/preview proxy). Run:
+ * Requires the FULL stack (API :3000 + dev/preview proxy) on this machine: the dev server writes the
+ * verification email to .dev-mail/, and the spec reads the link from there. APP_URL must be the base
+ * URL's origin, or the passkey ceremonies are refused. Run:
  *   npm run dev:stack &
  *   CH247_E2E_FULLSTACK=1 CH247_E2E_BASE_URL=http://127.0.0.1:5173 npm run e2e -- e2e/auth-ceremonies.spec.ts
  * With a pre-existing Chromium where Playwright's CDN is unreachable:
@@ -23,6 +25,8 @@
  */
 import { test, expect, type Page, type CDPSession } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 
 const BASE = process.env.CH247_E2E_BASE_URL ?? 'http://127.0.0.1:5173';
 const FULLSTACK = process.env.CH247_E2E_FULLSTACK === '1';
@@ -44,7 +48,20 @@ async function uiRegister(page: Page, id: ReturnType<typeof freshIdentity>) {
   await page.getByPlaceholder('Confirm password').fill(id.password);
   await page.getByRole('checkbox').check();
   await page.getByRole('button', { name: 'Register' }).click();
-  await expect(page).toHaveURL(/account|dashboard|verify/i, { timeout: 20_000 });
+  // The account is locked until the address is verified, so follow the real link.
+  await expect(page).toHaveURL(/\/verify-email$/, { timeout: 20_000 });
+  const mailDir = path.join(process.cwd(), '.dev-mail');
+  const mail = () => (existsSync(mailDir) ? readdirSync(mailDir).find((file) => file.includes(id.email)) : undefined);
+  await expect.poll(mail, { timeout: 20_000 }).toBeTruthy();
+  const query = /verify-email(\?token=[\w-]+)/.exec(readFileSync(path.join(mailDir, mail()!), 'utf8'))![1];
+  await page.goto(`${BASE}/verify-email${query}`);
+  await page.getByRole('button', { name: 'Verify email address' }).click();
+  await expect(page).toHaveURL(/\/login$/, { timeout: 20_000 });
+  expect(await storedToken(page)).toBeNull(); // neither registering nor verifying signs anybody in
+  await page.locator('#login-email').fill(id.email);
+  await page.locator('#login-password').fill(id.password);
+  await page.getByRole('button', { name: 'Login', exact: true }).click();
+  await expect(page).toHaveURL(/\/dashboard$/, { timeout: 20_000 });
 }
 
 async function uiLogin(page: Page, email: string, password: string) {
@@ -199,11 +216,31 @@ test.describe('browser authentication ceremonies (full stack required)', () => {
     await page.goto(`${BASE}/forgot-password`);
     await page.getByPlaceholder(/email/i).fill(id.email);
     await page.getByRole('button', { name: /reset|send|continue/i }).click();
-    const knownHint = await page.getByText(/if an active account matches|reset link/i).innerText();
+    const knownHint = await page.getByText(/if an active account matches/i).innerText();
     await page.goto(`${BASE}/forgot-password`);
     await page.getByPlaceholder(/email/i).fill(`ghost-${randomBytes(3).toString('hex')}@example.com`);
     await page.getByRole('button', { name: /reset|send|continue/i }).click();
-    const unknownHint = await page.getByText(/if an active account matches|reset link/i).innerText();
+    const unknownHint = await page.getByText(/if an active account matches/i).innerText();
     expect(unknownHint).toBe(knownHint);
+  });
+
+  test('9: registration looks the same for a new address and one that already has an account', async ({ page }) => {
+    const id = freshIdentity();
+    await uiRegister(page, id);
+    const seen: string[] = [];
+    for (const email of [id.email, freshIdentity().email]) {
+      await page.goto(`${BASE}/register`);
+      await page.getByPlaceholder('Full name').fill('Somebody Else');
+      await page.getByPlaceholder('Email').fill(email);
+      await page.getByPlaceholder('Password', { exact: true }).fill('a-strangers-password');
+      await page.getByPlaceholder('Confirm password').fill('a-strangers-password');
+      await page.getByRole('checkbox').check();
+      await page.getByRole('button', { name: 'Register' }).click();
+      await expect(page.getByRole('heading', { name: 'Verify Your Email Address' })).toBeVisible({ timeout: 20_000 });
+      expect(await storedToken(page)).toBeNull();
+      seen.push((await page.getByRole('main').innerText()).replaceAll(email, 'ADDRESS'));
+    }
+    expect(seen[0]).toContain('ADDRESS');
+    expect(seen[0]).toBe(seen[1]);
   });
 });

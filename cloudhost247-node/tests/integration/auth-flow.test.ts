@@ -41,10 +41,11 @@ describe('authentication flow: register, login, me, logout', () => {
       url: '/api/auth/register',
       payload: { email: 'alice@example.com', password: 'correct-horse-battery', fullName: 'Alice Example' },
     });
-    expect(res.statusCode).toBe(201);
-    const body = res.json();
-    expect(body.user.email).toBe('alice@example.com');
-    expect(typeof body.token).toBe('string');
+    expect(res.statusCode).toBe(202);
+    // Neither a session nor anything about the account: the caller has not proved the address is theirs.
+    expect(Object.keys(res.json())).toEqual(['message']);
+    const { rows } = await db.query(`SELECT 1 FROM users WHERE email = 'alice@example.com'`);
+    expect(rows).toHaveLength(1);
     await app.close();
   });
 
@@ -55,6 +56,7 @@ describe('authentication flow: register, login, me, logout', () => {
       url: '/api/auth/register',
       payload: { email: 'bob@example.com', password: 'correct-horse-battery', fullName: 'Bob Example' },
     });
+    await db.query(`UPDATE users SET email_verified_at = now()`);
 
     const login = await app.inject({
       method: 'POST',
@@ -85,6 +87,7 @@ describe('authentication flow: register, login, me, logout', () => {
       url: '/api/auth/register',
       payload: { email: 'carol@example.com', password: 'correct-horse-battery', fullName: 'Carol Example' },
     });
+    await db.query(`UPDATE users SET email_verified_at = now()`);
     const login = await app.inject({
       method: 'POST',
       url: '/api/auth/login',
@@ -115,6 +118,7 @@ describe('authentication flow: register, login, me, logout', () => {
       url: '/api/auth/register',
       payload: { email: 'dave@example.com', password: 'correct-horse-battery', fullName: 'Dave Example' },
     });
+    await db.query(`UPDATE users SET email_verified_at = now()`);
 
     const loginA = await app.inject({
       method: 'POST',
@@ -157,6 +161,7 @@ describe('authentication flow: register, login, me, logout', () => {
       url: '/api/auth/register',
       payload: { email: 'erin@example.com', password: 'correct-horse-battery', fullName: 'Erin Example' },
     });
+    await db.query(`UPDATE users SET email_verified_at = now()`);
     const login = await app.inject({
       method: 'POST',
       url: '/api/auth/login',

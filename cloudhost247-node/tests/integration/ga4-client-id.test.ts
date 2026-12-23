@@ -50,7 +50,7 @@ describe('consent-bound GA4 client ID', () => {
   it('carries a consented ID through authenticated checkout and queues only after staff confirms a manual payment', async () => {
     await consent(true); expect((await capture({clientId:'123.456',revision:1})).statusCode).toBe(204);
     const customer=randomUUID(), admin=randomUUID();
-    await db.query("INSERT INTO users(id,email,password_hash,full_name,role) VALUES($1,'customer@example.test','unused','Customer','customer'),($2,'admin@example.test','unused','Admin','admin')",[customer,admin]);
+    await db.query("INSERT INTO users(id,email,password_hash,full_name,role,email_verified_at) VALUES($1,'customer@example.test','unused','Customer','customer', now()),($2,'admin@example.test','unused','Admin','admin', now())",[customer,admin]);
     const buyer=signAuthToken(env,{sub:customer,role:'customer',email:'customer@example.test'});
     const staff=signAuthToken(env,{sub:admin,role:'admin',email:'admin@example.test'});
     const product=await createProduct(db,{id:randomUUID(),slug:'web-hosting',name:'Hosting',productType:'hosting'});

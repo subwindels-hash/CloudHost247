@@ -28,7 +28,7 @@ describe('central authorized orchestration entry-point contract', () => {
     await seedAgentRegistry(db);
     staff = randomUUID();
     await db.query(
-      `INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'hash','Contract Staff','staff')`,
+      `INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'hash','Contract Staff','staff', now())`,
       [staff, `${staff}@contract.test`],
     );
     const collector = await getAgentBySlug(db, 'collector');

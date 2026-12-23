@@ -5,9 +5,10 @@ import { loadEnv } from '../../src/config/env';
 import { buildApp } from '../../src/app';
 import { PgliteClient } from '../../database/db-client';
 import { migrateUp } from '../../database/migrate';
+import { registerAndLogin } from '../helpers/register-account';
 import { signAuthToken } from '../../src/lib/jwt';
 import { hashPassword } from '../../src/lib/password';
-import { findUserById } from '../../src/db/users';
+import { findUserByEmail, findUserById } from '../../src/db/users';
 import { sweepExpiredSupportSessions, sweepSecurityNumbers } from '../../src/worker/sweeps';
 import {
   generateSecurityNumber,
@@ -43,24 +44,18 @@ describe('customer identity, security number and support mode', () => {
   }
 
   async function register(email: string, password = 'correct-horse-battery') {
-    const res = await app().inject({
-      method: 'POST',
-      url: '/api/auth/register',
-      payload: { email, password, fullName: 'Test Person' },
-    });
-    expect(res.statusCode).toBe(201);
-    return res.json() as {
-      user: { id: string; customerId: string };
-      token: string;
-      securityNumber: { value: string; expiresAt: string };
-    };
+    const account = await registerAndLogin(app(), db, { email, password, fullName: 'Test Person' });
+    // Registration never reveals the number, so give the account one the test knows.
+    const value = '7391';
+    await db.query(`UPDATE users SET security_number_hash = $2 WHERE id = $1`, [account.user.id, await hashSecurityNumber(value)]);
+    return { ...account, securityNumber: { value } };
   }
 
   async function createStaff(role: 'admin' | 'super_admin', email = `${role}-${randomUUID()}@example.com`) {
     const id = randomUUID();
     await db.query(
-      `INSERT INTO users (id, email, password_hash, full_name, role, username, customer_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      `INSERT INTO users (id, email, password_hash, full_name, role, username, customer_id, email_verified_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, now())`,
       [
         id,
         email,
@@ -120,15 +115,49 @@ describe('customer identity, security number and support mode', () => {
     await expect(db.query(`UPDATE users SET customer_id = $1 WHERE id = $2`, [a.user.customerId, b.user.id])).rejects.toThrow();
   });
 
+  // --- Username availability --------------------------------------------------------------------
+
+  it('answers username availability before sign-in, with the same shape for every outcome', async () => {
+    await register('takenname@example.com'); // derives the username "takenname"
+    const probe = async (username: string) => {
+      const res = await app().inject({
+        method: 'GET',
+        url: `/api/v1/account/username/availability?username=${encodeURIComponent(username)}`,
+      });
+      expect(res.statusCode).toBe(200);
+      return res.json();
+    };
+
+    expect(await probe('free.name')).toEqual({ available: true, username: 'free.name', reason: null, suggestions: [] });
+
+    const taken = await probe('TakenName');
+    expect(Object.keys(taken).sort()).toEqual(['available', 'reason', 'suggestions', 'username']);
+    expect(taken).toMatchObject({ available: false, reason: 'That username is already taken.' });
+    expect(taken.suggestions).toContain('takenname1');
+
+    // The sign-up form reads `suggestions.length`, so refusals on format must carry the list too.
+    for (const refused of ['admin', '1abc', 'dots..name']) {
+      expect(await probe(refused)).toMatchObject({ available: false, reason: expect.any(String), suggestions: [] });
+    }
+  });
+
+  it('still requires sign-in to change a username', async () => {
+    const res = await app().inject({ method: 'PATCH', url: '/api/v1/account/username', payload: { username: 'free.name' } });
+    expect(res.statusCode).toBe(401);
+  });
+
   // --- Security Number --------------------------------------------------------------------------
 
-  it('returns a four-digit Security Number once at registration and never stores it in plaintext', async () => {
-    const { user, securityNumber } = await register('sn1@example.com');
-    expect(securityNumber.value).toMatch(/^[0-9]{4}$/);
+  it('issues a Security Number at registration, returns it to nobody and never stores it in plaintext', async () => {
+    const res = await app().inject({
+      method: 'POST',
+      url: '/api/auth/register',
+      payload: { email: 'sn1@example.com', password: 'correct-horse-battery', fullName: 'Test Person' },
+    });
+    expect(Object.keys(res.json())).toEqual(['message']);
 
-    const stored = await findUserById(db, user.id);
-    expect(stored?.security_number_hash).toBeTruthy();
-    expect(stored?.security_number_hash).not.toContain(securityNumber.value);
+    const stored = await findUserByEmail(db, 'sn1@example.com');
+    expect(stored?.security_number_hash).toMatch(/^\$2[aby]\$/);
     expect(stored?.security_number_initialized).toBe(true);
 
     // 24-hour window by default.

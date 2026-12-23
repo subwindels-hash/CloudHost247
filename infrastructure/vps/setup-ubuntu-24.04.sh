@@ -278,7 +278,7 @@ systemctl restart postgresql || true
 # ---------------------------------------------------------------------------
 # 4. Node.js LTS (NodeSource) — app requires >= 20.9
 # ---------------------------------------------------------------------------
-# NODE_MAJOR defaults to the LTS line the platform's CI proves (22.12.0/24.8.0 in
+# NODE_MAJOR defaults to the LTS line the platform's CI proves (22.22.3/24.8.0 in
 # node-platform.yml). The app's engine floor is >=20.9, so anything older is a
 # hard failure; the final gate re-checks this. Assigned BEFORE the log line that
 # interpolates it — with `set -u` an unset variable aborts the whole run.

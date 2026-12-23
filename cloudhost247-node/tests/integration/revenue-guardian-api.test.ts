@@ -46,7 +46,7 @@ describe('Revenue Guardian (/api/admin/revenue-guardian)', () => {
   async function createUser(email: string, role: 'customer' | 'staff' | 'admin' | 'super_admin' = 'customer') {
     const id = randomUUID();
     const hash = await hashPassword('password12345');
-    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role) VALUES ($1,$2,$3,$4,$5)`, [
+    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role, email_verified_at) VALUES ($1,$2,$3,$4,$5, now())`, [
       id,
       email,
       hash,

@@ -290,7 +290,7 @@ describe.skipIf(!enabled)('AI orchestration on disposable local PostgreSQL', () 
 
   it('scopes domain and certificate expiry lookups to the customer on PostgreSQL', async () => {
     const alice = randomUUID(); const bob = randomUUID();
-    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'hash','Alice','customer'), ($3,$4,'hash','Bob','customer')`, [alice, `${alice}@example.test`, bob, `${bob}@example.test`]);
+    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'hash','Alice','customer', now()), ($3,$4,'hash','Bob','customer', now())`, [alice, `${alice}@example.test`, bob, `${bob}@example.test`]);
     await pool.query(`INSERT INTO customer_domains (id,user_id,domain_name,status,expires_at) VALUES
       ($1,$2,'alice-phase3.example','active',CURRENT_DATE), ($3,$4,'bob-phase3.example','active',CURRENT_DATE),
       ($5,$2,'alice-unknown-phase3.example','active',NULL)`, [randomUUID(), alice, randomUUID(), bob, randomUUID()]);
@@ -311,7 +311,7 @@ describe.skipIf(!enabled)('AI orchestration on disposable local PostgreSQL', () 
 
   it('limits customer activity to own assistant task metadata on PostgreSQL', async () => {
     const alice = randomUUID(); const bob = randomUUID();
-    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'hash','Alice','customer'), ($3,$4,'hash','Bob','customer')`, [alice, `${alice}@example.test`, bob, `${bob}@example.test`]);
+    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'hash','Alice','customer', now()), ($3,$4,'hash','Bob','customer', now())`, [alice, `${alice}@example.test`, bob, `${bob}@example.test`]);
     const assistant = (await getAgentBySlug(pool, 'customer-cloud-assistant'))!;
     const collector = (await getAgentBySlug(pool, 'collector'))!;
     const own = (await createTask(pool, { agentId: assistant.id, taskType: 'customer.assistant_query', requestedByType: 'customer', requestedBy: alice, customerId: alice })).task;
@@ -349,7 +349,7 @@ describe.skipIf(!enabled)('AI orchestration on disposable local PostgreSQL', () 
 
   it('denies investigation writes when operator revocation wins the PostgreSQL row lock', async () => {
     const operator = randomUUID(), heldId = randomUUID(), eventId = randomUUID(), runId = randomUUID(), workflowId = randomUUID();
-    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'hash','Local admin','admin')`, [operator, `${operator}@example.test`]);
+    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'hash','Local admin','admin', now())`, [operator, `${operator}@example.test`]);
     await pool.query(`INSERT INTO ai_workflows (id,slug,name,event_type,definition) VALUES ($1,$2,'test','test.auth','[]')`, [workflowId, `auth-${workflowId}`]);
     await pool.query(`INSERT INTO ai_events (id,event_type,source,dispatch_claim_token,dispatch_claimed_at) VALUES ($1,'test.auth','admin',$2,now() - interval '6 minutes')`, [heldId, randomUUID()]);
     await pool.query(`INSERT INTO ai_events (id,event_type,source,processed_at) VALUES ($1,'test.auth','admin','2025-01-01T00:00:00.123456Z')`, [eventId]);
@@ -385,7 +385,7 @@ describe.skipIf(!enabled)('AI orchestration on disposable local PostgreSQL', () 
 
   it('rejects a stale approval review when a concurrent proposal edit wins the row lock', async () => {
     const operator = randomUUID();
-    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'hash','Local admin','admin')`, [operator, `${operator}@example.test`]);
+    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'hash','Local admin','admin', now())`, [operator, `${operator}@example.test`]);
     const agent = (await getAgentBySlug(pool, 'collector'))!;
     const approval = await createApproval(pool, { agentId: agent.id, taskId: null, runId: null, argumentsVerified: true, tool: 'send_notification', action: 'test', reason: 'test', evidence: [], riskLevel: 'high', arguments: { message: 'original' } });
     const client = await pool.connect();
@@ -411,7 +411,7 @@ describe.skipIf(!enabled)('AI orchestration on disposable local PostgreSQL', () 
 
   it('commits exactly one of competing approval decisions with its audit on PostgreSQL', async () => {
     const operator = randomUUID();
-    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'hash','Local admin','admin')`, [operator, `${operator}@example.test`]);
+    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'hash','Local admin','admin', now())`, [operator, `${operator}@example.test`]);
     const agent = await getAgentBySlug(pool, 'collector');
     const approval = await createApproval(pool, { agentId: agent!.id, taskId: null, runId: null, argumentsVerified: true, tool: 'send_notification', action: 'test', reason: 'test', evidence: [], riskLevel: 'high', arguments: {} });
     const decisions = await Promise.all(Array.from({ length: 6 }, (_, i) => decideAuthorizedApproval(pool, { id: approval.id, decision: i % 2 ? 'rejected' : 'approved', actorId: operator, note: null, reviewFingerprint: approvalReviewFingerprint(approval), auditContext: {} })));
@@ -428,7 +428,7 @@ describe.skipIf(!enabled)('AI orchestration on disposable local PostgreSQL', () 
 
   it('pairs concurrent approval and outbox claims on real PostgreSQL', async () => {
     const operator = randomUUID(), customer = randomUUID();
-    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'hash','Admin','admin'),($3,$4,'hash','Customer','customer')`,
+    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'hash','Admin','admin', now()),($3,$4,'hash','Customer','customer', now())`,
       [operator, `${operator}@example.test`, customer, `${customer}@example.test`]);
     const agent = (await getAgentBySlug(pool, 'collector'))!;
     const { task } = await createTask(pool, { agentId: agent.id, taskType: 'billing.overdue_digest', requestedByType: 'staff', requestedBy: operator });
@@ -451,7 +451,7 @@ describe.skipIf(!enabled)('AI orchestration on disposable local PostgreSQL', () 
 
   it('rejects an approval decision when role revocation wins the lock race', async () => {
     const operator = randomUUID();
-    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'hash','Local admin','admin')`, [operator, `${operator}@example.test`]);
+    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'hash','Local admin','admin', now())`, [operator, `${operator}@example.test`]);
     const agent = await getAgentBySlug(pool, 'collector');
     const approval = await createApproval(pool, { agentId: agent!.id, taskId: null, runId: null, argumentsVerified: true, tool: 'send_notification', action: 'test', reason: 'test', evidence: [], riskLevel: 'high', arguments: {} });
     const client = await pool.connect();
@@ -478,7 +478,7 @@ describe.skipIf(!enabled)('AI orchestration on disposable local PostgreSQL', () 
 
   it('does not infer rollback after a lost approval decision COMMIT acknowledgement', async () => {
     const operator = randomUUID();
-    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'hash','Local admin','admin')`, [operator, `${operator}@example.test`]);
+    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'hash','Local admin','admin', now())`, [operator, `${operator}@example.test`]);
     const agent = await getAgentBySlug(pool, 'collector');
     const approval = await createApproval(pool, { agentId: agent!.id, taskId: null, runId: null, argumentsVerified: true, tool: 'send_notification', action: 'test', reason: 'test', evidence: [], riskLevel: 'high', arguments: {} });
     const injected = {
@@ -506,7 +506,7 @@ describe.skipIf(!enabled)('AI orchestration on disposable local PostgreSQL', () 
     await claimLaunchChoice(pool, id, 'hosting-business', null);
     await pool.query(`UPDATE ai_launch_workflows SET updated_at = now() - interval '6 minutes' WHERE id = $1`, [workflow.id]);
     const operator = randomUUID();
-    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'hash','Local admin','admin')`, [operator, `${operator}@example.test`]);
+    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'hash','Local admin','admin', now())`, [operator, `${operator}@example.test`]);
     const reconciliations = await Promise.all(Array.from({ length: 4 }, () => reconcileDelayedLaunch(pool, id, workflow.id, operator)));
     expect(reconciliations.filter(Boolean)).toHaveLength(1);
     expect((await latestLaunch(pool, id))?.status).toBe('needs_support');
@@ -519,7 +519,7 @@ describe.skipIf(!enabled)('AI orchestration on disposable local PostgreSQL', () 
 
   it('serializes parallel investigations, preserves the claim and binds the exact database timestamp', async () => {
     const operator = randomUUID();
-    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'hash','Local admin','admin')`, [operator, `${operator}@example.test`]);
+    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'hash','Local admin','admin', now())`, [operator, `${operator}@example.test`]);
     const { event } = await emitEvent(pool, { eventType: `investigate.${randomUUID()}`, source: 'admin', payload: { private: 'do-not-list' } });
     const token = randomUUID();
     await pool.query(`UPDATE ai_events SET dispatch_claim_token = $2,
@@ -543,7 +543,7 @@ describe.skipIf(!enabled)('AI orchestration on disposable local PostgreSQL', () 
 
   it('serializes investigation with event acknowledgement without cancelling a worker', async () => {
     const operator = randomUUID();
-    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'hash','Local admin','admin')`, [operator, `${operator}@example.test`]);
+    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'hash','Local admin','admin', now())`, [operator, `${operator}@example.test`]);
     const { event } = await emitEvent(pool, { eventType: `ackrace.${randomUUID()}`, source: 'admin' });
     const token = randomUUID();
     await pool.query(`UPDATE ai_events SET dispatch_claim_token = $2, dispatch_claimed_at = now() - interval '6 minutes' WHERE id = $1`, [event.id, token]);
@@ -562,7 +562,7 @@ describe.skipIf(!enabled)('AI orchestration on disposable local PostgreSQL', () 
   it('serializes acknowledged-run investigation and binds the exact event acknowledgement', async () => {
     const operator = randomUUID(), workflowId = randomUUID(), eventId = randomUUID(), runId = randomUUID();
     const secret = `ack-private-${randomUUID()}`;
-    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'hash','Local admin','admin')`, [operator, `${operator}@example.test`]);
+    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'hash','Local admin','admin', now())`, [operator, `${operator}@example.test`]);
     await pool.query(`INSERT INTO ai_workflows (id,slug,name,event_type,definition) VALUES ($1,$2,'test','test.ack','[]')`, [workflowId, `ack-${workflowId}`]);
     await pool.query(`INSERT INTO ai_events (id,event_type,source,payload,processed_at) VALUES ($1,'test.ack','admin',$2,'2025-01-01T00:00:00.123456Z')`, [eventId, JSON.stringify({ secret })]);
     await pool.query(`INSERT INTO ai_workflow_runs (id,workflow_id,event_id,status,steps,error) VALUES ($1,$2,$3,'running',$4,$5)`, [runId, workflowId, eventId, JSON.stringify([{ secret }]), secret]);
@@ -589,7 +589,7 @@ describe.skipIf(!enabled)('AI orchestration on disposable local PostgreSQL', () 
 
   it('rejects a confirmed run investigation if completion wins the row-lock race', async () => {
     const operator = randomUUID(), workflowId = randomUUID(), eventId = randomUUID(), runId = randomUUID();
-    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'hash','Local admin','admin')`, [operator, `${operator}@example.test`]);
+    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'hash','Local admin','admin', now())`, [operator, `${operator}@example.test`]);
     await pool.query(`INSERT INTO ai_workflows (id,slug,name,event_type,definition) VALUES ($1,$2,'test','test.race','[]')`, [workflowId, `race-${workflowId}`]);
     await pool.query(`INSERT INTO ai_events (id,event_type,source,processed_at) VALUES ($1,'test.race','admin','2025-01-01T00:00:00.123456Z')`, [eventId]);
     await pool.query(`INSERT INTO ai_workflow_runs (id,workflow_id,event_id,status) VALUES ($1,$2,$3,'running')`, [runId, workflowId, eventId]);
@@ -858,7 +858,7 @@ describe.skipIf(!enabled)('AI orchestration on disposable local PostgreSQL', () 
     await pool.query(`UPDATE ai_events SET dispatch_claimed_at = LEAST(now() - interval '6 minutes',
       COALESCE((SELECT MIN(dispatch_claimed_at) - interval '1 day' FROM ai_events WHERE processed_at IS NULL AND dispatch_claim_token IS NOT NULL), now() - interval '6 minutes')) WHERE id = $1`, [event.id]);
     const operator = randomUUID();
-    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'hash','Local admin','admin')`, [operator, `${operator}@example.test`]);
+    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'hash','Local admin','admin', now())`, [operator, `${operator}@example.test`]);
     expect((await listHeldEventClaims(pool, 200)).find((claim) => claim.event_id === event.id)?.delayed).toBe(true);
     expect((await openHeldEventInvestigation(pool, event.id, operator))?.created).toBe(true);
     expect((await pool.query<{ processed_at: string | null }>(`SELECT processed_at FROM ai_events WHERE id = $1`, [event.id])).rows[0]?.processed_at).toBeNull();
@@ -902,7 +902,7 @@ describe.skipIf(!enabled)('AI orchestration on disposable local PostgreSQL', () 
     const agent = await getAgentBySlug(pool, 'customer-cloud-assistant');
     expect(agent).not.toBeNull();
     const users = [randomUUID(), randomUUID()];
-    for (const id of users) await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'hash','Local test','customer')`, [id, `${id}@example.test`]);
+    for (const id of users) await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'hash','Local test','customer', now())`, [id, `${id}@example.test`]);
     const input = { agentId: agent!.id, taskType: 'customer.assistant_query', context: { message: 'show my invoices' }, entryPoint: 'customer.account_assistant' as const, requestedByType: 'customer' as const, requestedBy: users[0], customerId: users[0], idempotencyKey: `pg-identity:${randomUUID()}` };
     const requests = await Promise.all(Array.from({ length: 6 }, () => prepareOrchestratedTask(pool, input)));
     expect(requests.filter((result) => result.created)).toHaveLength(1);
@@ -913,7 +913,7 @@ describe.skipIf(!enabled)('AI orchestration on disposable local PostgreSQL', () 
 
   it.each(['owner', 'suspended'] as const)('fails closed if customer %s changes between scope check and task claim', async (change) => {
     const alice = randomUUID(), bob = randomUUID();
-    for (const id of [alice, bob]) await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'hash','Local test','customer')`, [id, `${id}@example.test`]);
+    for (const id of [alice, bob]) await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'hash','Local test','customer', now())`, [id, `${id}@example.test`]);
     const agent = await getAgentBySlug(pool, 'customer-cloud-assistant');
     expect(agent).not.toBeNull();
     const { task } = await createTask(pool, { agentId: agent!.id, taskType: 'customer.assistant_query', context: { message: 'show my invoices' }, requestedByType: 'customer', requestedBy: alice, customerId: alice });
@@ -944,7 +944,7 @@ describe.skipIf(!enabled)('AI orchestration on disposable local PostgreSQL', () 
 
   it('does not let a mismatched customer consume or read the legitimate task during concurrent execution', async () => {
     const alice = randomUUID(), bob = randomUUID();
-    for (const id of [alice, bob]) await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'hash','Local test','customer')`, [id, `${id}@example.test`]);
+    for (const id of [alice, bob]) await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'hash','Local test','customer', now())`, [id, `${id}@example.test`]);
     const agent = await getAgentBySlug(pool, 'customer-cloud-assistant');
     const { task } = await createTask(pool, { agentId: agent!.id, taskType: 'customer.assistant_query', context: { message: 'show my invoices' }, requestedByType: 'customer', requestedBy: alice, customerId: alice });
     const [victim, attacker] = await Promise.allSettled([
@@ -961,7 +961,7 @@ describe.skipIf(!enabled)('AI orchestration on disposable local PostgreSQL', () 
 
   it('claims one queued customer task once across concurrent executors', async () => {
     const userId = randomUUID();
-    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'hash','Local test','customer')`, [userId, `${userId}@example.test`]);
+    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'hash','Local test','customer', now())`, [userId, `${userId}@example.test`]);
     const agent = await getAgentBySlug(pool, 'customer-cloud-assistant');
     expect(agent).not.toBeNull();
     const { task } = await createTask(pool, { agentId: agent!.id, taskType: 'customer.assistant_query', context: { message: 'show my invoices' }, requestedByType: 'customer', requestedBy: userId, customerId: userId });
@@ -986,7 +986,7 @@ describe.skipIf(!enabled)('AI orchestration on disposable local PostgreSQL', () 
 
   it('records one task investigation and audit for concurrent identical submissions on PostgreSQL', async () => {
     const operator = randomUUID();
-    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'hash','Local admin','admin')`, [operator, `${operator}@example.test`]);
+    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'hash','Local admin','admin', now())`, [operator, `${operator}@example.test`]);
     const agent = await getAgentBySlug(pool, 'collector');
     expect(agent).not.toBeNull();
     const { task } = await createTask(pool, { agentId: agent!.id, taskType: 'billing.overdue_digest', requestedByType: 'schedule' });
@@ -1039,7 +1039,7 @@ describe.skipIf(!enabled)('AI orchestration on disposable local PostgreSQL', () 
 
   it('refuses an administrative claim when requester demotion wins the PostgreSQL row lock', async () => {
     const actor = randomUUID();
-    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'hash','Admin','admin')`, [actor, `${actor}@example.test`]);
+    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'hash','Admin','admin', now())`, [actor, `${actor}@example.test`]);
     const agent = (await getAgentBySlug(pool, 'collector'))!;
     const { task } = await prepareOrchestratedTask(pool, { agentId: agent.id, taskType: 'billing.overdue_digest', entryPoint: 'admin.task', requestedByType: 'staff', requestedBy: actor });
     const revoker = await pool.connect();
@@ -1066,7 +1066,7 @@ describe.skipIf(!enabled)('AI orchestration on disposable local PostgreSQL', () 
 
   it('refuses an audited retry when a concurrent task context change wins the row lock', async () => {
     const operator = randomUUID();
-    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'hash','Retry operator','admin')`, [operator, `${operator}@example.test`]);
+    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'hash','Retry operator','admin', now())`, [operator, `${operator}@example.test`]);
     const agent = (await getAgentBySlug(pool, 'website-launch-assistant'))!;
     const { task } = await prepareOrchestratedTask(pool, {
       agentId: agent.id, taskType: 'sales.website_launch', context: { serviceKey: 'hosting-wordpress' },
@@ -1107,7 +1107,7 @@ describe.skipIf(!enabled)('AI orchestration on disposable local PostgreSQL', () 
 
   it('permits at most one simultaneous retry claim against the same audited snapshot', async () => {
     const operator = randomUUID();
-    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'hash','Retry operator','admin')`, [operator, `${operator}@example.test`]);
+    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'hash','Retry operator','admin', now())`, [operator, `${operator}@example.test`]);
     const agent = (await getAgentBySlug(pool, 'website-launch-assistant'))!;
     const { task } = await prepareOrchestratedTask(pool, {
       agentId: agent.id, taskType: 'sales.website_launch', context: { serviceKey: 'hosting-wordpress' },
@@ -1127,7 +1127,7 @@ describe.skipIf(!enabled)('AI orchestration on disposable local PostgreSQL', () 
 
   it('refuses retry if operator demotion wins the PostgreSQL row lock', async () => {
     const operator = randomUUID();
-    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'hash','Retry operator','admin')`, [operator, `${operator}@example.test`]);
+    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'hash','Retry operator','admin', now())`, [operator, `${operator}@example.test`]);
     const agent = (await getAgentBySlug(pool, 'website-launch-assistant'))!;
     const { task } = await prepareOrchestratedTask(pool, { agentId: agent.id, taskType: 'sales.website_launch', context: { serviceKey: 'hosting-wordpress' }, entryPoint: 'customer.website_launch', requestedByType: 'system', requestedBy: null });
     const revoker = await pool.connect();
@@ -1166,7 +1166,7 @@ describe.skipIf(!enabled)('AI orchestration on disposable local PostgreSQL', () 
 
   it('does not execute or replay a retry after a lost claim COMMIT acknowledgement', async () => {
     const operator = randomUUID();
-    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'hash','Retry operator','admin')`, [operator, `${operator}@example.test`]);
+    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'hash','Retry operator','admin', now())`, [operator, `${operator}@example.test`]);
     const agent = (await getAgentBySlug(pool, 'website-launch-assistant'))!;
     const { task } = await prepareOrchestratedTask(pool, { agentId: agent.id, taskType: 'sales.website_launch', context: { serviceKey: 'hosting-wordpress' }, entryPoint: 'customer.website_launch', requestedByType: 'system', requestedBy: null });
     const uncertain = {
@@ -1190,7 +1190,7 @@ describe.skipIf(!enabled)('AI orchestration on disposable local PostgreSQL', () 
 
   it('holds the retry operator lock until the claim commits', async () => {
     const operator = randomUUID();
-    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'hash','Retry operator','admin')`, [operator, `${operator}@example.test`]);
+    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'hash','Retry operator','admin', now())`, [operator, `${operator}@example.test`]);
     const agent = (await getAgentBySlug(pool, 'website-launch-assistant'))!;
     const { task } = await prepareOrchestratedTask(pool, { agentId: agent.id, taskType: 'sales.website_launch', context: { serviceKey: 'hosting-wordpress' }, entryPoint: 'customer.website_launch', requestedByType: 'system', requestedBy: null });
     let claimed!: () => void, releaseClaim!: () => void;
@@ -1228,7 +1228,7 @@ describe.skipIf(!enabled)('AI orchestration on disposable local PostgreSQL', () 
 
   it('refuses a customer claim when suspension wins the user row lock', async () => {
     const customer = randomUUID();
-    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'hash','Customer','customer')`, [customer, `${customer}@example.test`]);
+    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'hash','Customer','customer', now())`, [customer, `${customer}@example.test`]);
     const agent = (await getAgentBySlug(pool, 'customer-cloud-assistant'))!;
     const { task } = await prepareOrchestratedTask(pool, { agentId: agent.id, taskType: 'customer.assistant_query', entryPoint: 'customer.account_assistant', requestedByType: 'customer', requestedBy: customer, customerId: customer });
     const revoker = await pool.connect();
@@ -1267,7 +1267,7 @@ describe.skipIf(!enabled)('AI orchestration on disposable local PostgreSQL', () 
 
   it('holds the customer status lock through the claim transaction', async () => {
     const customer = randomUUID();
-    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'hash','Customer','customer')`, [customer, `${customer}@example.test`]);
+    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'hash','Customer','customer', now())`, [customer, `${customer}@example.test`]);
     const agent = (await getAgentBySlug(pool, 'customer-cloud-assistant'))!;
     const { task } = await prepareOrchestratedTask(pool, { agentId: agent.id, taskType: 'customer.assistant_query', entryPoint: 'customer.account_assistant', requestedByType: 'customer', requestedBy: customer, customerId: customer });
     let claimed!: () => void, releaseClaim!: () => void;
@@ -1303,7 +1303,7 @@ describe.skipIf(!enabled)('AI orchestration on disposable local PostgreSQL', () 
 
   it('does not execute after a lost customer-claim COMMIT acknowledgement', async () => {
     const customer = randomUUID();
-    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'hash','Customer','customer')`, [customer, `${customer}@example.test`]);
+    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'hash','Customer','customer', now())`, [customer, `${customer}@example.test`]);
     const agent = (await getAgentBySlug(pool, 'customer-cloud-assistant'))!;
     const { task } = await prepareOrchestratedTask(pool, { agentId: agent.id, taskType: 'customer.assistant_query', entryPoint: 'customer.account_assistant', requestedByType: 'customer', requestedBy: customer, customerId: customer });
     const uncertain = {
@@ -1326,7 +1326,7 @@ describe.skipIf(!enabled)('AI orchestration on disposable local PostgreSQL', () 
 
   it('does not execute after a lost administrative-claim COMMIT acknowledgement', async () => {
     const actor = randomUUID();
-    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'hash','Admin','admin')`, [actor, `${actor}@example.test`]);
+    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'hash','Admin','admin', now())`, [actor, `${actor}@example.test`]);
     const agent = (await getAgentBySlug(pool, 'collector'))!;
     const { task } = await prepareOrchestratedTask(pool, { agentId: agent.id, taskType: 'billing.overdue_digest', entryPoint: 'admin.task', requestedByType: 'staff', requestedBy: actor });
     const uncertain = {
@@ -1351,7 +1351,7 @@ describe.skipIf(!enabled)('AI orchestration on disposable local PostgreSQL', () 
 
   it('locks the resource and customer while a workflow customer binding is prepared', async () => {
     const alice = randomUUID(), bob = randomUUID(), order = randomUUID(), invoice = randomUUID();
-    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'hash','Alice','customer'),($3,$4,'hash','Bob','customer')`, [alice, `${alice}@example.test`, bob, `${bob}@example.test`]);
+    await pool.query(`INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'hash','Alice','customer', now()),($3,$4,'hash','Bob','customer', now())`, [alice, `${alice}@example.test`, bob, `${bob}@example.test`]);
     await pool.query(`INSERT INTO orders (id,user_id,currency,subtotal_amount,total_amount,status,payment_status) VALUES ($1,$2,'USD',10,10,'pending','unpaid')`, [order, alice]);
     await pool.query(`INSERT INTO invoices (id,order_id,user_id,currency,subtotal_amount,total_amount,status,due_date) VALUES ($1,$2,$3,'USD',10,10,'unpaid',CURRENT_DATE - 1)`, [invoice, order, alice]);
     const { event } = await emitEvent(pool, { eventType: 'invoice.overdue', source: 'admin', payload: { invoiceId: invoice, customerId: alice } });

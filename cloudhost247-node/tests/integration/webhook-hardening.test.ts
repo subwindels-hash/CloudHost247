@@ -41,7 +41,7 @@ describe('Phase 5 Webhook Hardening (P4-F1..F4)', () => {
   const buildTestApp = () => buildApp(env, { serveFrontend: false, pool: db });
 
   async function createFixture(amount = '10.00', currency = 'USD') {
-    const user = await createUser(db, {
+    const user = await createUser(db, { emailVerifiedAt: new Date(),
       id: randomUUID(),
       email: `hardening-${randomUUID()}@example.com`,
       passwordHash: 'hash',

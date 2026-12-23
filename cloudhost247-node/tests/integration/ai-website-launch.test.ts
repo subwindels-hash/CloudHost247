@@ -420,7 +420,7 @@ describe('website launch assistant (isolated database and mocked WHMCS)', () => 
   it('does not attribute a visitor-token task to an unrelated signed-in customer', async () => {
     const userId = randomUUID();
     const email = `${userId}@example.test`;
-    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role) VALUES ($1,$2,'hash','Other customer','customer')`, [userId, email]);
+    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role, email_verified_at) VALUES ($1,$2,'hash','Other customer','customer', now())`, [userId, email]);
     const token = signAuthToken(config(true), { sub: userId, role: 'customer', email });
     const session = await conversation();
     fakeLookup.mockResolvedValue(verdict());
@@ -440,7 +440,7 @@ describe('website launch assistant (isolated database and mocked WHMCS)', () => 
     async function token(role: 'admin' | 'staff' | 'customer') {
       const userId = randomUUID();
       const email = `${userId}@example.test`;
-      await db.query(`INSERT INTO users (id, email, password_hash, full_name, role) VALUES ($1,$2,'hash','Test User',$3)`, [userId, email, role]);
+      await db.query(`INSERT INTO users (id, email, password_hash, full_name, role, email_verified_at) VALUES ($1,$2,'hash','Test User',$3, now())`, [userId, email, role]);
       return { userId, jwt: signAuthToken(config(true), { sub: userId, role, email }) };
     }
     const admin = await token('admin');
@@ -488,7 +488,7 @@ describe('website launch assistant (isolated database and mocked WHMCS)', () => 
     const workflow = await latestLaunch(db, session.conversationId);
     await db.query(`UPDATE ai_launch_workflows SET updated_at = now() - interval '6 minutes' WHERE id = $1`, [workflow!.id]);
     const operatorId = randomUUID();
-    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role) VALUES ($1,$2,'hash','Admin','admin')`, [operatorId, `${operatorId}@example.test`]);
+    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role, email_verified_at) VALUES ($1,$2,'hash','Admin','admin', now())`, [operatorId, `${operatorId}@example.test`]);
     expect((await reconcileDelayedLaunch(db, session.conversationId, workflow!.id, operatorId))?.status).toBe('needs_support');
     release(verdict());
     expect((await pending).json().launchStopped).toBe(true);
@@ -504,7 +504,7 @@ describe('website launch assistant (isolated database and mocked WHMCS)', () => 
     async function token(role: 'staff' | 'customer') {
       const userId = randomUUID();
       const email = `${userId}@example.test`;
-      await db.query(`INSERT INTO users (id, email, password_hash, full_name, role) VALUES ($1,$2,'hash','Test User',$3)`, [userId, email, role]);
+      await db.query(`INSERT INTO users (id, email, password_hash, full_name, role, email_verified_at) VALUES ($1,$2,'hash','Test User',$3, now())`, [userId, email, role]);
       return signAuthToken(config(true), { sub: userId, role, email });
     }
     const url = `/api/v1/admin/ai-support/conversations/${session.conversationId}`;
@@ -531,7 +531,7 @@ describe('website launch assistant (isolated database and mocked WHMCS)', () => 
     const workflow = await beginLaunch(db, session.conversationId, null);
     await claimLaunchChoice(db, session.conversationId, 'hosting-wordpress', null);
     const actor = randomUUID();
-    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role) VALUES ($1,$2,'hash','Other','customer')`, [actor, `${actor}@example.test`]);
+    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role, email_verified_at) VALUES ($1,$2,'hash','Other','customer', now())`, [actor, `${actor}@example.test`]);
     await expect(dispatchCustomerIntent(db, { operation: 'website_launch', actorUserId: actor, conversationId: session.conversationId, workflowId: workflow.id, serviceKey: 'hosting-wordpress' })).rejects.toMatchObject({ code: 'SCOPE_INVALID' });
     expect((await db.query(`SELECT id FROM ai_tasks WHERE subject_id = $1`, [session.conversationId])).rows).toHaveLength(0);
   });
@@ -540,7 +540,7 @@ describe('website launch assistant (isolated database and mocked WHMCS)', () => 
     const actor = randomUUID();
     const intent = { operation: 'account_assistant' as const, actorUserId: actor, message: 'show my invoices' };
     await expect(dispatchCustomerIntent(db, intent)).rejects.toMatchObject({ code: 'SCOPE_INVALID' });
-    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role, status) VALUES ($1,$2,'hash','Suspended','customer','suspended')`, [actor, `${actor}@example.test`]);
+    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role, status, email_verified_at) VALUES ($1,$2,'hash','Suspended','customer','suspended', now())`, [actor, `${actor}@example.test`]);
     await expect(dispatchCustomerIntent(db, intent)).rejects.toMatchObject({ code: 'SCOPE_INVALID' });
     expect((await db.query(`SELECT id FROM ai_tasks WHERE customer_id = $1`, [actor])).rows).toHaveLength(0);
   });
@@ -601,7 +601,7 @@ describe('website launch assistant (isolated database and mocked WHMCS)', () => 
     expect(await attachLaunchTask(db, workflow.id, task.id)).toBe(true);
     await db.query(`UPDATE ai_launch_workflows SET updated_at = now() - interval '6 minutes' WHERE id = $1`, [workflow.id]);
     const operatorId = randomUUID();
-    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role) VALUES ($1,$2,'hash','Admin','admin')`, [operatorId, `${operatorId}@example.test`]);
+    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role, email_verified_at) VALUES ($1,$2,'hash','Admin','admin', now())`, [operatorId, `${operatorId}@example.test`]);
 
     expect((await reconcileDelayedLaunch(db, session.conversationId, workflow.id, operatorId))?.status).toBe('needs_support');
     expect((await db.query<{ status: string }>(`SELECT status FROM ai_tasks WHERE id = $1`, [task.id])).rows[0]?.status).toBe('cancelled');
@@ -670,7 +670,7 @@ describe('website launch assistant (isolated database and mocked WHMCS)', () => 
     });
     expect(view.json().launchProgress).toMatchObject({ status: 'checking', attentionState: 'suspected_interrupted' });
     const operatorId = randomUUID();
-    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role) VALUES ($1,$2,'hash','Admin','admin')`, [operatorId, `${operatorId}@example.test`]);
+    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role, email_verified_at) VALUES ($1,$2,'hash','Admin','admin', now())`, [operatorId, `${operatorId}@example.test`]);
     await reconcileDelayedLaunch(db, session.conversationId, workflow.id, operatorId);
     expect(launchProgress(await latestLaunch(db, session.conversationId)))
       .toMatchObject({ status: 'needs_support', attentionRequired: false, attentionState: 'none' });

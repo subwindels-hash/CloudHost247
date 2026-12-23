@@ -22,7 +22,7 @@ describe('verified conversions and CAPI delivery', () => {
     db = new PGlite(); await migrateUp(new PgliteClient(db), { isProduction: false });
     app = buildApp(env, { pool: db, serveFrontend: false });
     userId = randomUUID(); orderId = randomUUID(); invoiceId = randomUUID(); paymentId = randomUUID();
-    await db.query(`INSERT INTO users(id,email,password_hash,full_name,role) VALUES($1,'buyer@example.test','unused','Buyer','customer')`, [userId]);
+    await db.query(`INSERT INTO users(id,email,password_hash,full_name,role,email_verified_at) VALUES($1,'buyer@example.test','unused','Buyer','customer', now())`, [userId]);
     await db.query(`INSERT INTO orders(id,user_id,currency,subtotal_amount,total_amount,status,payment_status) VALUES($1,$2,'NGN',1500,1500,'pending','unpaid')`, [orderId,userId]);
     await db.query(`INSERT INTO order_items(id,order_id,product_name_snapshot,plan_name_snapshot,billing_period,quantity,unit_price_amount,currency,line_total_amount,metadata) VALUES($1,$2,'Hosting','Starter','monthly',1,1500,'NGN',1500,$3)`, [randomUUID(),orderId,JSON.stringify({ kind: 'platform_plan', serviceKind: 'website_builder', planCode: 'starter' })]);
     await db.query(`INSERT INTO invoices(id,order_id,user_id,invoice_number,status,currency,subtotal_amount,total_amount,due_date) VALUES($1,$2,$3,'INV-MKT','unpaid','NGN',1500,1500,now()+interval '7 days')`, [invoiceId,orderId,userId]);
@@ -73,7 +73,7 @@ describe('verified conversions and CAPI delivery', () => {
     await paySuccess();
     const ok = await app.inject({ method: 'GET', url: `/api/v1/marketing/purchase-receipt/${invoiceId}`, headers });
     expect(ok.statusCode).toBe(200); expect(ok.json()).toMatchObject({ verified: true, eventId: `purchase:${paymentId}`, customData: { value: 1500, currency: 'NGN' } });
-    const other = randomUUID(); await db.query(`INSERT INTO users(id,email,password_hash,full_name,role) VALUES($1,'other@example.test','unused','Other','customer')`, [other]);
+    const other = randomUUID(); await db.query(`INSERT INTO users(id,email,password_hash,full_name,role,email_verified_at) VALUES($1,'other@example.test','unused','Other','customer', now())`, [other]);
     const otherToken = signAuthToken(env, { sub: other, role: 'customer', email: 'other@example.test', sv: 0 });
     expect((await app.inject({ method: 'GET', url: `/api/v1/marketing/purchase-receipt/${invoiceId}`, headers: { ...headers, authorization: `Bearer ${otherToken}` } })).statusCode).toBe(404);
     expect((await app.inject({ method: 'GET', url: `/api/v1/marketing/purchase-receipt/${invoiceId}` })).statusCode).toBe(401);

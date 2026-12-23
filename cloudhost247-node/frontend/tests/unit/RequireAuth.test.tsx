@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import RequireAuth from '../../src/components/RequireAuth';
+import { apiFetch } from '../../src/lib/api';
 import { clearSession, setSession } from '../../src/lib/auth';
 
 /**
@@ -19,6 +20,7 @@ function renderProtectedApp(initialPath: string) {
           <Route path="/dashboard" element={<div>Protected dashboard content</div>} />
         </Route>
         <Route path="/login" element={<div>Login page</div>} />
+        <Route path="/verify-email" element={<div>Verification page</div>} />
       </Routes>
     </MemoryRouter>
   );
@@ -50,5 +52,23 @@ describe('RequireAuth: protects the authenticated app shell', () => {
     expect(screen.queryByText('Login page')).toBeNull();
 
     clearSession();
+  });
+
+  it('sends a signed-in but unverified visitor to the verification page', () => {
+    setSession('fake-token', { id: 'u1', email: 'ada@example.com', fullName: 'Ada', role: 'super_admin', emailVerified: false });
+    renderProtectedApp('/dashboard');
+    expect(screen.getByText('Verification page')).toBeTruthy();
+    expect(screen.queryByText('Protected dashboard content')).toBeNull();
+  });
+
+  it('leaves the page when the API refuses the session, whatever the stored flag was edited to say', async () => {
+    setSession('fake-token', { id: 'u1', email: 'ada@example.com', fullName: 'Ada', role: 'customer', emailVerified: true });
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: false, status: 403, json: async () => ({ error: 'EMAIL_VERIFICATION_REQUIRED', message: 'Verify your email address to access your account.' }),
+    })));
+    renderProtectedApp('/dashboard');
+    await expect(apiFetch('/api/v1/invoices')).rejects.toMatchObject({ code: 'EMAIL_VERIFICATION_REQUIRED' });
+    expect(await screen.findByText('Verification page')).toBeTruthy();
+    vi.unstubAllGlobals();
   });
 });

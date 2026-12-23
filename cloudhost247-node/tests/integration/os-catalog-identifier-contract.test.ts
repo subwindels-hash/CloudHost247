@@ -54,7 +54,7 @@ describe('OS catalogue identifier contract through the VPS ordering workflow', (
     expect(osVersionId).toBeDefined();
     expect(dbUuidSchema.safeParse(osVersionId).success).toBe(true);
 
-    const user = await createUser(db, {
+    const user = await createUser(db, { emailVerifiedAt: new Date(),
       id: randomUUID(), email: `p0-${randomUUID()}@example.com`, passwordHash: 'hash', fullName: 'P0 Customer',
     });
     const product = await createProduct(db, {
@@ -123,8 +123,8 @@ describe('OS catalogue identifier contract through the VPS ordering workflow', (
   });
 
   it('does not turn a cross-customer reinstall into a validation error', async () => {
-    const owner = await createUser(db, { id: randomUUID(), email: `owner-${randomUUID()}@example.com`, passwordHash: 'hash', fullName: 'Owner' });
-    const other = await createUser(db, { id: randomUUID(), email: `other-${randomUUID()}@example.com`, passwordHash: 'hash', fullName: 'Other' });
+    const owner = await createUser(db, { emailVerifiedAt: new Date(), id: randomUUID(), email: `owner-${randomUUID()}@example.com`, passwordHash: 'hash', fullName: 'Owner' });
+    const other = await createUser(db, { emailVerifiedAt: new Date(), id: randomUUID(), email: `other-${randomUUID()}@example.com`, passwordHash: 'hash', fullName: 'Other' });
     const seeded = await db.query<{ id: string }>(`SELECT id::text AS id FROM operating_system_versions WHERE version='13' LIMIT 1`);
     const osVersionId = seeded.rows[0]!.id;
     const serverId = randomUUID();

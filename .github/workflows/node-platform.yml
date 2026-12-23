@@ -25,11 +25,12 @@ jobs:
         # (NODE_MAJOR=22) — see docs/VPS_DEPLOYMENT.md, section "Why PHP 8.2 and Node 22?".
         # As of this workflow's authoring (Sept 2026): Node 22 is Maintenance LTS (EOL Apr 2027)
         # and Node 24 is Active LTS (EOL Apr 2028); Node 20 already reached EOL (Apr 2026) and
-        # Fastify v5 requires Node >=20 at minimum, while the vitest 5 devDependency requires
-        # Node >=22.12 to run at all — so 22.x is the practical floor for this repo today.
+        # Fastify v5 requires Node >=20 at minimum. The floor for running the tests is higher: the
+        # jsdom 30 devDependency requires Node >=22.22.2 on the 22.x line, and on older releases the
+        # frontend test files cannot start at all. Production dependencies do not need it.
         # Re-verify both numbers against https://nodejs.org/en/about/previous-releases and the
         # provisioned VPS before relying on either; never assume a version without checking.
-        node: ['22.12.0', '24.8.0']
+        node: ['22.22.3', '24.8.0']
     defaults:
       run:
         working-directory: cloudhost247-node

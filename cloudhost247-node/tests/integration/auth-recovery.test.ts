@@ -4,6 +4,7 @@ import { loadEnv } from '../../src/config/env';
 import { buildApp } from '../../src/app';
 import { PgliteClient } from '../../database/db-client';
 import { migrateUp } from '../../database/migrate';
+import { sessionFor } from '../helpers/register-account';
 import { deriveAuthActionToken, deliverAuthEmailOutbox } from '../../src/services/auth-recovery-service';
 
 /**
@@ -42,14 +43,14 @@ describe('email verification and password recovery', () => {
       url: '/api/auth/register',
       payload: { email, password: 'correct-horse-battery', fullName: 'Alice Example' },
     });
-    expect(response.statusCode).toBe(201);
-    return response.json() as { token: string; user: { id: string }; emailVerification: { queued: boolean } };
+    expect(response.statusCode).toBe(202);
+    const { id, token } = await sessionFor(env, db, email);
+    return { token, user: { id } };
   }
 
   it('queues a verification action with a hash only and accepts its derived link once', async () => {
     const testApp = app();
     const registration = await register(testApp);
-    expect(registration.emailVerification.queued).toBe(true);
 
     const action = await db.query<{ id: string; token_hash: string; purpose: string; used_at: string | null }>(
       `SELECT id,token_hash,purpose,used_at FROM auth_action_tokens WHERE user_id=$1`,

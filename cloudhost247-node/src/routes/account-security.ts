@@ -4,7 +4,7 @@
  *
  *   GET    /api/v1/account/security                 — the Account Security section payload
  *   PATCH  /api/v1/account/username                 — change the username (validated + reserved)
- *   GET    /api/v1/account/username/availability    — live availability check for the settings form
+ *   GET    /api/v1/account/username/availability    — live availability check (public: the sign-up form uses it)
  *   POST   /api/v1/account/security-pin/view        — issue the six-digit verification code
  *   POST   /api/v1/account/security-pin/resend      — rotate that code (cooldown + cap)
  *   POST   /api/v1/account/security-pin/verify      — check the code
@@ -20,7 +20,7 @@
  *      consumes that verification, and returns the value with `displayTtlSeconds` so the UI hides
  *      it again on its own. The status payload never contains the value, the hash or the salt.
  *   2. **The caller can only reach their own account.** There is no `:userId` anywhere: every
- *      lookup uses the authenticated `auth.userId`, so a crafted request cannot name another
+ *      account lookup uses the authenticated `auth.userId`, so a crafted request cannot name another
  *      customer. (Staff reads live in src/routes/admin-users.ts and never see the value.)
  *   3. **Support mode is refused.** While an administrator is switched into a customer account, the
  *      PIN gate and username change are blocked (`guardSupportMode`) — an impersonated session must
@@ -221,11 +221,13 @@ export async function registerAccountSecurityRoutes(app: FastifyInstance, env: E
 
   // --- Username ---------------------------------------------------------------------------------
 
+  // Deliberately unauthenticated: the sign-up form asks before an account exists. It discloses
+  // nothing new, because POST /api/auth/register already answers "that username is already taken",
+  // and the per-IP rate limit bounds bulk probing. It never says who holds a name.
   app.get('/api/v1/account/username/availability', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (request) => {
-    await authenticate(request, env, pool);
     const { username } = parseOrThrow(availabilitySchema, request.query);
     const check = validateUsernameFormat(username);
-    if (!check.ok) return { available: false, username: check.value, reason: check.error };
+    if (!check.ok) return { available: false, username: check.value, reason: check.error ?? null, suggestions: [] };
     const taken = await isUsernameTaken(pool, check.value);
     return {
       available: !taken,

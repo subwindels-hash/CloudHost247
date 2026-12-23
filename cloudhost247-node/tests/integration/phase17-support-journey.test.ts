@@ -31,7 +31,7 @@ describe('Phase 17 — support ticket journey [integration]', () => {
 
   async function user(role: string) {
     const id = randomUUID(); const email = `p17-${randomUUID().slice(0, 4)}@example.com`;
-    await client.query(`INSERT INTO users (id, email, password_hash, full_name, role, status) VALUES ($1,$2,$3,'U',$4,'active')`, [id, email, await hashPassword('x'), role]);
+    await client.query(`INSERT INTO users (id, email, password_hash, full_name, role, status, email_verified_at) VALUES ($1,$2,$3,'U',$4,'active', now())`, [id, email, await hashPassword('x'), role]);
     return { id, token: signAuthToken(env, { sub: id, email, role }) };
   }
   const h = (t: string) => ({ authorization: `Bearer ${t}` });

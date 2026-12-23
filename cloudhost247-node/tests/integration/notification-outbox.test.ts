@@ -54,7 +54,7 @@ describe('notification email outbox', () => {
   beforeAll(async () => {
     db = new PGlite();
     await migrateUp(new PgliteClient(db), { isProduction: false });
-    const user = await createUser(db, {
+    const user = await createUser(db, { emailVerifiedAt: new Date(),
       id: randomUUID(), email: `outbox-${randomUUID()}@example.com`, passwordHash: 'hash', fullName: 'Outbox Customer',
     });
     userId = user.id;
@@ -162,7 +162,7 @@ describe('notification email outbox', () => {
     const env = loadEnv({
       NODE_ENV: 'test', DATABASE_URL: 'postgresql://test:test@localhost/test', JWT_SECRET: 'o'.repeat(32),
     } as NodeJS.ProcessEnv);
-    const staff = await createUser(db, {
+    const staff = await createUser(db, { emailVerifiedAt: new Date(),
       id: randomUUID(), email: `ops-${randomUUID()}@example.com`, passwordHash: 'hash', fullName: 'Operator',
     });
     await db.query(`UPDATE users SET role='admin' WHERE id=$1`, [staff.id]);

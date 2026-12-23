@@ -131,8 +131,8 @@ describe('DNS propagation through the customer API', () => {
     client = new PgliteClient(db);
     await migrateUp(client, { allowProduction: true });
     await client.exec(
-      `INSERT INTO users (id, email, password_hash, full_name, role, status)
-       VALUES ('${userId}', 'dns@example.com', 'hash', 'DNS User', 'customer', 'active');`
+      `INSERT INTO users (id, email, password_hash, full_name, role, status, email_verified_at)
+       VALUES ('${userId}', 'dns@example.com', 'hash', 'DNS User', 'customer', 'active', now());`
     );
     token = signAuthToken(env, { sub: userId, email: 'dns@example.com', role: 'customer' });
     provider = new RecordingProvider();

@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../../src/App';
-import { clearSession, getToken } from '../../src/lib/auth';
+import { clearSession, getToken, setSession } from '../../src/lib/auth';
 
 afterEach(() => {
   cleanup();
@@ -17,8 +17,8 @@ beforeEach(() => localStorage.clear());
 /**
  * Registration had no test at all: the page could lose its confirm-password check, its
  * terms acknowledgement or its labels and nothing in the suite would notice. These cover the
- * three client-side rules the page is responsible for, plus the happy path that still calls the
- * one registration endpoint with exactly the three fields the server accepts.
+ * three client-side rules the page is responsible for, plus the happy path: one registration call with
+ * exactly the three fields the server accepts, and no session afterwards.
  */
 /**
  * The app shell loads a few read-only resources on mount, so "no request was made" has to mean
@@ -134,6 +134,9 @@ describe('Registration page', () => {
     await userEvent.type(username, 'ada');
     await userEvent.tab();
     expect(await screen.findByText('That username is already taken.')).toBeTruthy();
+    // Each alternative is its own button, named exactly as the username it fills in.
+    expect(screen.getByRole('button', { name: 'ada1' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'ada2' })).toBeTruthy();
 
     await userEvent.type(screen.getByLabelText('Full name'), 'Ada Lovelace');
     await userEvent.type(screen.getByLabelText('Email address'), 'ada@example.com');
@@ -146,25 +149,12 @@ describe('Registration page', () => {
     expect(registrationCalls(fetchMock)).toHaveLength(0);
   });
 
-  it('posts the three accepted fields and stores the session on success', async () => {
-    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
-      if (url !== '/api/auth/register') return emptyResponse();
-      expect(url).toBe('/api/auth/register');
-      expect(JSON.parse(String(init?.body))).toEqual({
-        fullName: 'Ada Lovelace',
-        email: 'ada@example.com',
-        password: 'correct-horse-battery',
-      });
-      return {
-        ok: true,
-        status: 201,
-        json: async () => ({
-          token: 'register-session-token',
-          user: { id: 'u1', email: 'ada@example.com', fullName: 'Ada Lovelace', role: 'customer' },
-          emailVerification: { queued: true },
-        }),
-      };
-    });
+  it('posts the three accepted fields, then says to check the inbox without signing anybody in', async () => {
+    // Somebody else was using this browser: registering must not leave their session in place.
+    setSession('earlier-session', { id: 'u0', email: 'someone@example.com', fullName: 'Someone', role: 'customer' });
+    const fetchMock = vi.fn(async (url: string) =>
+      url === '/api/auth/register' ? { ok: true, status: 202, json: async () => ({ message: 'Check your inbox to finish.' }) } : emptyResponse()
+    );
     vi.stubGlobal('fetch', fetchMock);
     renderRegister();
 
@@ -175,7 +165,12 @@ describe('Registration page', () => {
     await userEvent.click(screen.getByRole('checkbox'));
     await userEvent.click(screen.getByRole('button', { name: 'Register' }));
 
-    await waitFor(() => expect(getToken()).toBe('register-session-token'));
+    expect(await screen.findByRole('heading', { name: 'Verify Your Email Address' })).toBeTruthy();
+    expect(screen.getByText('Check your inbox to finish.')).toBeTruthy();
+    expect(screen.getByText('ada@example.com')).toBeTruthy();
+    expect(getToken()).toBeNull();
+    const [call] = registrationCalls(fetchMock) as unknown as [[string, RequestInit]];
     expect(registrationCalls(fetchMock)).toHaveLength(1);
+    expect(JSON.parse(String(call[1].body))).toEqual({ fullName: 'Ada Lovelace', email: 'ada@example.com', password: 'correct-horse-battery' });
   });
 });

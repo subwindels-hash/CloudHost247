@@ -49,7 +49,7 @@ describe('Phase 5D Webhook Pipeline API (POST /api/v1/webhooks/:gateway)', () =>
 
   // Helpers to set up catalog, user, order, invoice, and payment attempt
   async function createFixture(gateway: string, amount = '49.99', currency = 'USD') {
-    const user = await createUser(db, {
+    const user = await createUser(db, { emailVerifiedAt: new Date(),
       id: randomUUID(),
       email: `customer-${randomUUID()}@example.com`,
       passwordHash: 'hash',
@@ -1163,7 +1163,7 @@ describe('Phase 5D Webhook Pipeline API (POST /api/v1/webhooks/:gateway)', () =>
       const { invoiceId, payment, providerReference } = await createFixture('stripe', '49.99', 'USD');
 
       // Create another customer and tamper with payment user_id to simulate attribution mismatch
-      const otherUser = await createUser(db, {
+      const otherUser = await createUser(db, { emailVerifiedAt: new Date(),
         id: randomUUID(),
         email: `other-owner-${randomUUID()}@example.com`,
         passwordHash: 'hash',

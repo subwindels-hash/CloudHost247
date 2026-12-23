@@ -25,10 +25,10 @@ describe('customer notification centre', () => {
   beforeAll(async () => {
     db = new PGlite();
     await migrateUp(new PgliteClient(db), { isProduction: false });
-    const owner = await createUser(db, {
+    const owner = await createUser(db, { emailVerifiedAt: new Date(),
       id: randomUUID(), email: `owner-${randomUUID()}@example.com`, passwordHash: 'hash', fullName: 'Owner',
     });
-    const other = await createUser(db, {
+    const other = await createUser(db, { emailVerifiedAt: new Date(),
       id: randomUUID(), email: `other-${randomUUID()}@example.com`, passwordHash: 'hash', fullName: 'Other',
     });
     ownerToken = signAuthToken(env, { sub: owner.id, role: 'customer', email: owner.email });

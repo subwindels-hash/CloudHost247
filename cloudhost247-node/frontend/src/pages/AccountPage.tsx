@@ -840,7 +840,7 @@ export default function AccountPage() {
 
       <div className="ch247-card">
         <h2>Passkeys</h2>
-        <p className="ch247-page__hint">Register a device passkey now. Passkey sign-in is not activated yet, so your password and MFA remain the login path.</p>
+        <p className="ch247-page__hint">Add a passkey to log in with this device instead of your password. Your password keeps working, and multi-factor codes are still asked for if you use them.</p>
         {inSupportMode ? <p className="ch247-status-error">Passkey changes are blocked in support mode.</p> : (
           <form className="ch247-form ch247-form--wide" onSubmit={addPasskey}>
             <label><span className="ch247-field-label">Passkey name</span><input value={passkeyName} onChange={(e) => setPasskeyName(e.target.value)} maxLength={80} required /></label>

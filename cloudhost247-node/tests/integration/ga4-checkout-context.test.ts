@@ -20,7 +20,7 @@ describe('GA4 checkout consent context (no events emitted)', () => {
     db = new PGlite(); await migrateUp(new PgliteClient(db), { isProduction: false });
     app = buildApp(env, { pool: db, serveFrontend: false });
     const userId = randomUUID();
-    await db.query(`INSERT INTO users(id,email,password_hash,full_name,role) VALUES($1,'checkout@example.test','unused','Example','customer')`, [userId]);
+    await db.query(`INSERT INTO users(id,email,password_hash,full_name,role,email_verified_at) VALUES($1,'checkout@example.test','unused','Example','customer', now())`, [userId]);
     token = signAuthToken(env, { sub: userId, role: 'customer', email: 'checkout@example.test' });
     const product = await createProduct(db, { id: randomUUID(), slug: 'checkout-test', name: 'Hosting', productType: 'hosting' });
     await db.query(`UPDATE products SET status='active',visibility='public' WHERE id=$1`, [product.id]);

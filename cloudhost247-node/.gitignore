@@ -33,3 +33,4 @@ test-results/
 .server-build-lock/
 .dist-build-*/
 
+.dev-mail

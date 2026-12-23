@@ -17,6 +17,7 @@
  *     and a few obviously deceptive prefixes are refused as a substring check.
  */
 import type { Queryable } from '../db/types';
+import { UNVERIFIED_ACCOUNT_LIFETIME_DAYS } from '../db/users';
 
 export const USERNAME_MIN_LENGTH = 3;
 export const USERNAME_MAX_LENGTH = 32;
@@ -157,9 +158,25 @@ export async function isUsernameTaken(db: Queryable, username: string, exceptUse
     exceptUserId ? [username, exceptUserId] : [username]
   );
   if (rows.length > 0) return true;
+  const held = await db.query(`SELECT 1 FROM username_holds WHERE username = lower($1) AND expires_at > now()`, [username]);
+  if (held.rows.length > 0) return true;
   // The table is authoritative; this catches a name reserved after deployment without a code change.
   const reserved = await listReservedUsernamesFromDb(db);
   return reserved.includes(username.toLowerCase());
+}
+
+/**
+ * Makes a name unavailable for as long as an unverified account would, without an account. Used when a
+ * registration was for an address that already has one: see "Not revealing who has an account" in
+ * docs/EMAIL_VERIFICATION.md.
+ */
+export async function holdUsername(db: Queryable, username: string): Promise<void> {
+  await db.query(`DELETE FROM username_holds WHERE expires_at <= now()`);
+  await db.query(
+    `INSERT INTO username_holds (username, expires_at) VALUES (lower($1), now() + ($2 || ' days')::interval)
+     ON CONFLICT (username) DO UPDATE SET expires_at = EXCLUDED.expires_at`,
+    [username, String(UNVERIFIED_ACCOUNT_LIFETIME_DAYS)]
+  );
 }
 
 /**

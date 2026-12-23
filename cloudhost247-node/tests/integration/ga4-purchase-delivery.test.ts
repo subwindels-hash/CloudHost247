@@ -24,7 +24,7 @@ describe('GA4 Server-Side Purchase Event Delivery', () => {
     process.env.DATABASE_URL=env.DATABASE_URL; process.env.JWT_SECRET=env.JWT_SECRET; process.env.CREDENTIAL_ENCRYPTION_KEY=env.CREDENTIAL_ENCRYPTION_KEY!; resetEnvCache();
     db = new PGlite(); await migrateUp(new PgliteClient(db), { isProduction: false });
     const user=randomUUID(), admin=randomUUID(); order=randomUUID(); invoice=randomUUID(); payment=randomUUID(); session=randomUUID();
-    await db.query("INSERT INTO users(id,email,password_hash,full_name,role) VALUES($1,'private@example.test','unused','Private','customer'),($2,'admin@example.test','unused','Admin','admin')",[user,admin]);
+    await db.query("INSERT INTO users(id,email,password_hash,full_name,role,email_verified_at) VALUES($1,'private@example.test','unused','Private','customer', now()),($2,'admin@example.test','unused','Admin','admin', now())",[user,admin]);
     await db.query("INSERT INTO marketing_consent_sessions(id,token_hash,decided,preferences) VALUES($1,$2,true,$3)",[session,hashConsentToken(token),JSON.stringify({essential:true,analytics:true,marketing:false})]);
     await db.query("UPDATE marketing_integrations SET enabled=true,website_domain='localhost',configuration=$1 WHERE provider_key='google_analytics'",[JSON.stringify({...defaultGa4,enabled:true,websiteDomain:'localhost',measurementId:'G-1234567890',streamReviewed:true,userDataReviewed:true})]);
     await db.query("INSERT INTO orders(id,user_id,currency,subtotal_amount,total_amount,payment_status) VALUES($1,$2,'NGN',1500.50,1500.50,'paid')",[order,user]);

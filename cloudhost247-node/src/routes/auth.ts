@@ -6,8 +6,9 @@ import { z } from 'zod';
 import type { Env } from '../config/env';
 import { getPool } from '../db/pool';
 import type { Queryable } from '../db/types';
-import { findUserByEmail, findUserById, findUserByLoginIdentifier, recordAuthEvent } from '../db/users';
-import { confirmEmailVerification, completePasswordReset, issueAuthAction } from '../services/auth-recovery-service';
+import { findUserByEmail, findUserById, findUserByLoginIdentifier, hasSignedInBefore, recordAuthEvent, type UserRecord } from '../db/users';
+import { confirmEmailVerification, completePasswordReset, issueAuthAction, queueAccountExistsNotice } from '../services/auth-recovery-service';
+import { requestUnverifiedEmailChange, resendVerification } from '../services/unverified-email-service';
 import {
   beginTotpEnrollment,
   completeMfaLogin,
@@ -16,9 +17,10 @@ import {
   getMfaStatus,
   issueMfaLoginChallenge,
 } from '../services/totp-mfa-service';
-import { createUserWithIdentity } from '../services/customer-identity-service';
+import { createUserWithIdentity, isUniqueViolation } from '../services/customer-identity-service';
 import {
   deriveUsernameCandidate,
+  holdUsername,
   isUsernameTaken,
   suggestUsernames,
   validateUsernameFormat,
@@ -44,7 +46,7 @@ import {
 import { recordAuditBestEffort, requestAuditContext } from '../lib/audit';
 import { revokeToken } from '../db/revoked-tokens';
 import { revokeAuthSessionByJti } from '../db/auth-sessions';
-import { hashPassword, verifyPassword } from '../lib/password';
+import { hashPassword, verifyAccountPassword, verifyPassword } from '../lib/password';
 import { signAuthToken } from '../lib/jwt';
 import { authenticate } from '../lib/require-auth';
 import { guardSupportMode } from '../lib/support-mode';
@@ -91,6 +93,11 @@ const actionTokenSchema = z.object({
   // HMAC-SHA256 base64url output is 43 characters. Keeping a bounded format prevents oversized
   // garbage from reaching the hashing/query path while not leaking anything about validity.
   token: z.string().min(32).max(128).regex(/^[A-Za-z0-9_-]+$/, 'Invalid action token'),
+});
+
+const changeUnverifiedEmailSchema = z.object({
+  email: z.string().trim().email().max(320),
+  password: z.string().min(1),
 });
 
 const passwordResetConfirmSchema = actionTokenSchema.extend({
@@ -144,6 +151,12 @@ function publicUser(user: {
   };
 }
 
+const REGISTRATION_RECEIVED =
+  'Check your inbox. If this email address is new to CloudHost247, we have sent it a verification link. If it already has an account, we have sent sign-in help instead.';
+/** One text for every refusal. It has to help somebody who has not opened their link yet, too. */
+const LOGIN_REFUSED =
+  'Invalid email/username or password. If you have just registered, open the verification link we emailed you first.';
+
 /**
  * Authentication foundation: registration, login, email verification and password recovery.
  * Every recovery action is a durable, single-use, expiring token; passkeys/MFA and SSO remain
@@ -181,11 +194,6 @@ export async function registerAuthRoutes(app: FastifyInstance, env: Env, overrid
         throw new ValidationError(parsed.error.issues.map((i) => i.message).join(', '));
       }
       const { email, password, fullName, username: rawUsername } = parsed.data;
-
-      const existing = await findUserByEmail(pool, email);
-      if (existing) {
-        throw new ConflictError('An account with this email already exists');
-      }
 
       // Reserve/uniqueness rules are applied before any write, so a customer never receives a
       // confusing "duplicate key" for a name they can simply change.
@@ -239,18 +247,41 @@ export async function registerAuthRoutes(app: FastifyInstance, env: Env, overrid
       // expired PIN: it issues one the next time the customer opens their security settings.
       const pinSalt = pinKey ? generatePinSalt() : null;
       const securityPin = pinKey ? generateSecurityPin() : null;
-      const { user } = await createUserWithIdentity(pool, {
-        email,
-        passwordHash,
-        fullName,
-        username,
-        securityNumberHash: await hashSecurityNumber(securityNumber),
-        securityNumberExpiresAt: expiryFromNow(policy.rotationHours),
-        securityPinHash: pinKey && securityPin && pinSalt ? hashSecurityPin(securityPin, pinSalt, pinKey) : null,
-        securityPinSalt: pinSalt,
-        securityPinEncrypted: pinKey && securityPin ? sealSecurityPin(securityPin, pinKey) : null,
-        securityPinExpiresAt: pinKey ? pinExpiryFromNow(pinPolicy.rotationHours) : null,
-      });
+      const securityNumberHash = await hashSecurityNumber(securityNumber);
+
+      // From here on the request may turn out to be for an address that already has an account. The
+      // caller must not be able to tell (docs/EMAIL_VERIFICATION.md): same reply, the username is gone
+      // either way, and all the slow hashing is already done. Only the address's owner is told.
+      reply.code(202);
+      const answerForExistingAccount = async (owner: UserRecord) => {
+        await holdUsername(pool, username);
+        await queueAccountExistsNotice(pool, owner);
+        return { message: REGISTRATION_RECEIVED };
+      };
+      const existing = await findUserByEmail(pool, email);
+      if (existing) return answerForExistingAccount(existing);
+
+      let user: UserRecord;
+      try {
+        ({ user } = await createUserWithIdentity(pool, {
+          email,
+          passwordHash,
+          fullName,
+          username,
+          securityNumberHash,
+          securityNumberExpiresAt: expiryFromNow(policy.rotationHours),
+          securityPinHash: pinKey && securityPin && pinSalt ? hashSecurityPin(securityPin, pinSalt, pinKey) : null,
+          securityPinSalt: pinSalt,
+          securityPinEncrypted: pinKey && securityPin ? sealSecurityPin(securityPin, pinKey) : null,
+          securityPinExpiresAt: pinKey ? pinExpiryFromNow(pinPolicy.rotationHours) : null,
+        }));
+      } catch (error) {
+        if (!isUniqueViolation(error)) throw error;
+        // Two registrations at the same moment.
+        const winner = await findUserByEmail(pool, email);
+        if (winner) return answerForExistingAccount(winner);
+        throw new ConflictError('That username is already taken.');
+      }
 
       await recordAuthEvent(pool, {
         id: randomUUID(),
@@ -262,7 +293,7 @@ export async function registerAuthRoutes(app: FastifyInstance, env: Env, overrid
 
       // The raw verification link is never stored in Postgres. This atomically writes only a
       // token hash plus a dedicated mail-outbox item; the worker derives the link at send time.
-      const verification = await issueAuthAction(pool, env, user, 'email_verification', {
+      await issueAuthAction(pool, env, user, 'email_verification', {
         ipAddress: request.ip,
         userAgent: request.headers['user-agent'] ?? null,
       });
@@ -280,36 +311,23 @@ export async function registerAuthRoutes(app: FastifyInstance, env: Env, overrid
         requestAuditContext(request)
       );
 
-      const marketing = await recordServerConversion(pool, request, env.APP_URL, { name: 'CompleteRegistration', id: `registration:${user.id}`, data: { content_name: 'CloudHost247 account', content_category: 'registration' } }).catch(() => null);
-      await recordTikTokServerConversion(pool, request, env.APP_URL, { name: 'CompleteRegistration', id: `registration:${user.id}`, data: { content_name: 'CloudHost247 account', content_category: 'registration' } }).catch(() => null);
+      // Recorded on the server only. A browser-side event would have to be in the reply, where its
+      // presence would reveal that the address was new.
+      const conversion = { name: 'CompleteRegistration', id: `registration:${user.id}`, data: { content_name: 'CloudHost247 account', content_category: 'registration' } } as const;
+      await recordServerConversion(pool, request, env.APP_URL, conversion).catch(() => null);
+      await recordTikTokServerConversion(pool, request, env.APP_URL, conversion).catch(() => null);
 
-      const token = signAuthToken(env, { sub: user.id, role: user.role, email: user.email, sv: user.auth_session_version });
-      // A brand-new account has no other session, so this records the row and never alerts.
-      await recordSession(request, user.id, token);
-      reply.code(201);
-      // The plaintext Security Number is returned exactly once, here, to the person who just
-      // created the account — it is never stored in plaintext and cannot be recovered later
-      // (only re-issued). It is intentionally NOT inside `user`, so no generic user payload,
-      // cache, or client-side user store ever carries it.
-      return {
-        user: publicUser(user),
-        token,
-        securityNumber: { value: securityNumber, expiresAt: user.security_number_expires_at },
-        // Shape only — no digits of the PIN. The account's first PIN is already in place (written
-        // in the same INSERT as the account), and it can only be read after a fresh six-digit
-        // email verification, so this response says when the first rotation is due and nothing else.
-        securityPin: { set: Boolean(user.security_pin_hash), nextRotationAt: user.security_pin_expires_at },
-        emailVerification: { queued: verification.issued },
-        marketingEvent: marketing?.recorded ? { eventName: 'CompleteRegistration', eventId: marketing.eventId, customData: { content_name: 'CloudHost247 account', content_category: 'registration' } } : null,
-      };
+      // No session, account details or Security Number: the caller has not shown that the address is
+      // theirs. The Security Number is re-issued from account security after signing in.
+      return { message: REGISTRATION_RECEIVED };
     }
   );
 
   app.post('/api/auth/passkeys/login/options', { config: { rateLimit: { max: 10, timeWindow: '15 minutes' } } }, async (request) => {
     const parsed=passkeyLoginOptionsSchema.safeParse(request.body); if(!parsed.success) throw new ValidationError(parsed.error.issues.map(i=>i.message).join(', '));
-    const user=await findUserByEmail(pool,parsed.data.email); if(!user||user.status!=='active') throw new UnauthorizedError('No passkey is available for this account');
-    const result=await beginPasskeyAuthentication(pool,env,{id:user.id,authSessionVersion:user.auth_session_version}); if(!result) throw new UnauthorizedError('No passkey is available for this account');
-    return result;
+    const user=await findUserByEmail(pool,parsed.data.email);
+    // Always a challenge, even when nothing can answer it, so this does not reveal who has an account.
+    return beginPasskeyAuthentication(pool,env,parsed.data.email,user&&user.status==='active'?{id:user.id,authSessionVersion:user.auth_session_version}:null);
   });
   app.post('/api/auth/passkeys/login/verify', { config: { rateLimit: { max: 10, timeWindow: '15 minutes' } } }, async (request,reply) => {
     const parsed=passkeyLoginVerifySchema.safeParse(request.body); if(!parsed.success) throw new ValidationError(parsed.error.issues.map(i=>i.message).join(', '));
@@ -334,9 +352,14 @@ export async function registerAuthRoutes(app: FastifyInstance, env: Env, overrid
     const { password } = parsed.data;
 
     const user = await findUserByLoginIdentifier(pool, identifier);
-    const passwordOk = user ? await verifyPassword(password, user.password_hash) : false;
+    const passwordOk = await verifyAccountPassword(password, user?.password_hash);
+    // Whoever registers an address picks its password. If signing in told them the account exists but
+    // is unverified, registering and then signing in would reveal whether the address was free. So an
+    // account nobody has ever been inside answers like a wrong password until its link is used.
+    const awaitingFirstVerification =
+      Boolean(user) && passwordOk && !user!.email_verified_at && !(await hasSignedInBefore(pool, user!.id));
 
-    if (!user || !passwordOk) {
+    if (!user || !passwordOk || awaitingFirstVerification) {
       await recordAuthEvent(pool, {
         id: randomUUID(),
         userId: user?.id ?? null,
@@ -346,11 +369,11 @@ export async function registerAuthRoutes(app: FastifyInstance, env: Env, overrid
         // Only the fact that an identifier was attempted, plus the identifier itself when it
         // looks like an email (matching the pre-existing behaviour support tooling relies on).
         // A username is recorded too, since it is not secret by design.
-        metadata: { identifier },
+        metadata: { identifier, ...(awaitingFirstVerification ? { reason: 'email_not_verified' } : {}) },
       });
       // Identical message whether the identifier is unknown or the password is wrong — the login
       // form must not become an account-enumeration oracle.
-      throw new UnauthorizedError('Invalid email/username or password');
+      throw new UnauthorizedError(LOGIN_REFUSED);
     }
 
     if (user.status !== 'active') {
@@ -659,16 +682,24 @@ export async function registerAuthRoutes(app: FastifyInstance, env: Env, overrid
     '/api/auth/email-verification/resend',
     { config: { rateLimit: { max: 5, timeWindow: '15 minutes' } } },
     async (request, reply) => {
-      const auth = await authenticate(request, env, pool);
+      // Signed out, the caller names an address and always gets the same answer.
+      if (!request.headers.authorization) {
+        const parsed = passwordResetRequestSchema.safeParse(request.body);
+        if (!parsed.success) throw new ValidationError(parsed.error.issues.map((i) => i.message).join(', '));
+        const named = await findUserByEmail(pool, parsed.data.email);
+        if (named?.status === 'active' && !named.email_verified_at) {
+          await issueAuthAction(pool, env, named, 'email_verification', requestAuditContext(request));
+        }
+        reply.code(202);
+        return { message: 'If an account with that email address is waiting to be verified, a new link will be sent shortly.' };
+      }
+      const auth = await authenticate(request, env, pool, { allowUnverified: true });
       const user = await findUserById(pool, auth.userId);
       if (!user) throw new UnauthorizedError('Account no longer exists');
       if (user.email_verified_at) {
         return { message: 'This email address is already verified.', alreadyVerified: true, queued: false };
       }
-      const result = await issueAuthAction(pool, env, user, 'email_verification', {
-        ipAddress: request.ip,
-        userAgent: request.headers['user-agent'] ?? null,
-      });
+      const result = await resendVerification(pool, env, user, requestAuditContext(request));
       // 202 is intentional for both a fresh queue and the per-account throttling case. The
       // browser gets no token and an attacker who stole a session cannot turn this into a mail
       // flood; the account page can simply tell the customer to wait before trying again.
@@ -683,8 +714,38 @@ export async function registerAuthRoutes(app: FastifyInstance, env: Env, overrid
     }
   );
 
+  /**
+   * Corrects the address of an account that has not been verified yet (a typo at sign-up would
+   * otherwise lock the person out until the account is deleted). Requires the password again, is
+   * refused in support mode and once verified, and counts against the same per-account mail limit as
+   * resending. Nothing changes until the link sent to the new address is opened; that also ends every
+   * session. The reply is the same for an address that is already in use.
+   */
+  app.post(
+    '/api/auth/email-verification/change-email',
+    { config: { rateLimit: { max: 5, timeWindow: '15 minutes' } } },
+    async (request, reply) => {
+      const auth = await authenticate(request, env, pool, { allowUnverified: true });
+      await guardSupportMode(pool, request, auth, 'account.email_change');
+      const parsed = changeUnverifiedEmailSchema.safeParse(request.body);
+      if (!parsed.success) {
+        throw new ValidationError(parsed.error.issues.map((i) => i.message).join(', '));
+      }
+      const user = await findUserById(pool, auth.userId);
+      if (!user) throw new UnauthorizedError('Account no longer exists');
+      if (!(await verifyPassword(parsed.data.password, user.password_hash))) {
+        throw new ValidationError('Current password is incorrect');
+      }
+      await requestUnverifiedEmailChange(pool, env, user.id, parsed.data.email, requestAuditContext(request));
+      reply.code(202);
+      return {
+        message: `If ${parsed.data.email} can be used, we have sent it a verification link. Your account moves to that address when you open the link.`,
+      };
+    }
+  );
+
   app.get('/api/auth/me', async (request) => {
-    const auth = await authenticate(request, env, pool);
+    const auth = await authenticate(request, env, pool, { allowUnverified: true });
 
     const user = await findUserById(pool, auth.userId);
     if (!user) {
@@ -696,7 +757,15 @@ export async function registerAuthRoutes(app: FastifyInstance, env: Env, overrid
       ? { id: auth.supportSessionId, originalAdminId: auth.actingAdminId, expiresAt: new Date(auth.exp * 1000).toISOString() }
       : null;
     const mfa = await getMfaStatus(pool, user.id);
-    return { user: { ...publicUser(user), mfaEnabled: mfa.enabled }, supportSession };
+    return {
+      user: {
+        ...publicUser(user),
+        mfaEnabled: mfa.enabled,
+        // Shown on the verification page. Absent once verified; null when no deletion is scheduled.
+        ...(user.email_verified_at ? {} : { accountDeletionScheduledAt: user.account_deletion_scheduled_at }),
+      },
+      supportSession,
+    };
   });
 
   /**
@@ -710,7 +779,7 @@ export async function registerAuthRoutes(app: FastifyInstance, env: Env, overrid
     '/api/auth/logout',
     { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } },
     async (request, reply) => {
-      const auth = await authenticate(request, env, pool);
+      const auth = await authenticate(request, env, pool, { allowUnverified: true });
 
       await revokeToken(pool, {
         jti: auth.jti,

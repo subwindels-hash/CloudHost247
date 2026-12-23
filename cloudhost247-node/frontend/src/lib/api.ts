@@ -5,7 +5,7 @@
  * it is reached through Nginx on the VPS or a local dev server.
  */
 import { toolsApiPath, toolsHost } from './tools-runtime';
-import { clearSession, getToken } from './auth';
+import { clearSession, getToken, markEmailUnverified } from './auth';
 
 export interface ApiError {
   error: string;
@@ -122,6 +122,7 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
     if (res.status === 401 && token && isJson) {
       clearSession();
     }
+    if ((body?.error || body?.code) === 'EMAIL_VERIFICATION_REQUIRED' && token) markEmailUnverified();
     if (!body) {
       throw new ApiRequestError(
         res.status,
@@ -221,6 +222,7 @@ export async function apiFetchBlob(path: string): Promise<Blob> {
     const { isJson, value, text } = await readBody(res);
     if (res.status === 401 && token && isJson) clearSession();
     const body = (isJson && value && typeof value === 'object' ? value : null) as ApiError | null;
+    if ((body?.error || body?.code) === 'EMAIL_VERIFICATION_REQUIRED' && token) markEmailUnverified();
     if (!body) {
       throw new ApiRequestError(
         res.status,

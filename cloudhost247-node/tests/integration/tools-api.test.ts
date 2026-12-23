@@ -53,11 +53,11 @@ describe('Tools Center API', () => {
     client = new PgliteClient(db);
     await migrateUp(client, { allowProduction: true });
     await client.exec(`
-      INSERT INTO users (id, email, password_hash, full_name, role, status)
+      INSERT INTO users (id, email, password_hash, full_name, role, status, email_verified_at)
       VALUES
-        ('${customerId}', 'tools-customer@example.com', 'hash', 'Tools Customer', 'customer', 'active'),
-        ('${otherCustomerId}', 'tools-other@example.com', 'hash', 'Other Customer', 'customer', 'active'),
-        ('${adminId}', 'tools-admin@example.com', 'hash', 'Tools Admin', 'super_admin', 'active');
+        ('${customerId}', 'tools-customer@example.com', 'hash', 'Tools Customer', 'customer', 'active', now()),
+        ('${otherCustomerId}', 'tools-other@example.com', 'hash', 'Other Customer', 'customer', 'active', now()),
+        ('${adminId}', 'tools-admin@example.com', 'hash', 'Tools Admin', 'super_admin', 'active', now());
     `);
     customerToken = signAuthToken(env, { sub: customerId, email: 'tools-customer@example.com', role: 'customer' });
     adminToken = signAuthToken(env, { sub: adminId, email: 'tools-admin@example.com', role: 'super_admin' });
