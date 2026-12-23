@@ -130,7 +130,7 @@ Nginx (80/443, TLS via Let's Encrypt)
 - **The Node platform requires Node ≥ 20.9** (`cloudhost247-node/package.json`
   `engines.node`; Fastify v5 dropped Node 18). Ubuntu 24.04 ships **Node 18**.
   The setup script installs **Node.js 22 LTS from NodeSource** — 22 is what CI
-  proves the platform against (`node-platform.yml` runs 22.12.0 and 24.8.0).
+  proves the platform against (`node-platform.yml` runs 22.22.3 and 24.8.0).
   Node 24 is also supported by the app; export `NODE_MAJOR=24` to use it.
 
 ---
