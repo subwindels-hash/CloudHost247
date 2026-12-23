@@ -52,7 +52,7 @@ describe('operator read-only task retry (safe-retry specification)', () => {
     const user = async (role: string) => {
       const userId = randomUUID();
       await db.query(
-        `INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'hash','Retry ${role}', $3)`,
+        `INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'hash','Retry ${role}', $3, now())`,
         [userId, `${role}-${userId}@retry.test`, role],
       );
       return { userId, token: signAuthToken(env, { sub: userId, role, email: `${role}-${userId}@retry.test` }) };
@@ -183,7 +183,7 @@ describe('operator read-only task retry (safe-retry specification)', () => {
   it('returns forbidden when the operator is demoted after route authorization and audit', async () => {
     const operator = randomUUID();
     const email = `${operator}@retry.test`;
-    await db.query(`INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'hash','Retry operator','admin')`, [operator, email]);
+    await db.query(`INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'hash','Retry operator','admin', now())`, [operator, email]);
     const token = signAuthToken(env, { sub: operator, role: 'admin', email });
     const task = await queuedLaunchTask({ requestedBy: null });
     let demoted = false;
@@ -215,7 +215,7 @@ describe('operator read-only task retry (safe-retry specification)', () => {
     await expect(runTask(db, task.id, options)).rejects.toMatchObject({ code: 'RETRY_OPERATOR_UNAUTHORIZED' });
     await expect(runTask(db, task.id, { ...options, retryOperatorUserId: staff.userId })).rejects.toMatchObject({ code: 'RETRY_OPERATOR_UNAUTHORIZED' });
     const suspended = randomUUID();
-    await db.query(`INSERT INTO users (id,email,password_hash,full_name,role,status) VALUES ($1,$2,'hash','Suspended admin','admin','suspended')`, [suspended, `${suspended}@retry.test`]);
+    await db.query(`INSERT INTO users (id,email,password_hash,full_name,role,status,email_verified_at) VALUES ($1,$2,'hash','Suspended admin','admin','suspended', now())`, [suspended, `${suspended}@retry.test`]);
     await expect(runTask(db, task.id, { ...options, retryOperatorUserId: suspended })).rejects.toMatchObject({ code: 'RETRY_OPERATOR_UNAUTHORIZED' });
     expect((await getTask(db, task.id))?.status).toBe('queued');
     expect((await db.query(`SELECT id FROM ai_runs WHERE task_id = $1`, [task.id])).rows).toHaveLength(0);
@@ -225,7 +225,7 @@ describe('operator read-only task retry (safe-retry specification)', () => {
     const agent = (await getAgentBySlug(db, 'customer-cloud-assistant'))!;
     const customer = randomUUID();
     await db.query(
-      `INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'hash','Retry Customer','customer')`,
+      `INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'hash','Retry Customer','customer', now())`,
       [customer, `${customer}@retry.test`],
     );
     const task = await queuedLaunchTask({
@@ -266,7 +266,7 @@ describe('operator read-only task retry (safe-retry specification)', () => {
 
     const customer = randomUUID();
     await db.query(
-      `INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'hash','Retry Scope','customer')`,
+      `INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'hash','Retry Scope','customer', now())`,
       [customer, `${customer}@scope.test`],
     );
     const scoped = await queuedLaunchTask({

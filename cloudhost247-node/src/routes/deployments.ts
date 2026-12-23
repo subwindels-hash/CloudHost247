@@ -12,11 +12,8 @@ import { z } from 'zod';
 import type { Env } from '../config/env';
 import { getPool } from '../db/pool';
 import type { Queryable } from '../db/types';
-import { authenticate } from '../lib/require-auth';
-import { isTokenRevoked } from '../db/revoked-tokens';
-import { findUserById } from '../db/users';
+import { authenticate, authenticateToken } from '../lib/require-auth';
 import { UnauthorizedError } from '../lib/errors';
-import { verifyAuthToken } from '../lib/jwt';
 import { requireRole } from '../lib/require-role';
 import { ValidationError, NotFoundError, ConflictError } from '../lib/errors';
 import {
@@ -156,8 +153,8 @@ export async function registerDeploymentRoutes(app: FastifyInstance, env: Env, o
 /**
  * EventSource (the browser's SSE client) cannot send an Authorization header, so this one
  * read-only endpoint accepts the same bearer token as a ?token= query parameter. Verification
- * is identical to authenticate(): signature, expiry, revocation list, and live user status —
- * the token is only transported differently, never trusted differently. The stream is strictly
+ * *is* authenticate()'s own (authenticateToken): signature, expiry, revocation, session version,
+ * live user status and email verification — transported differently, never trusted differently. The stream is strictly
  * read-only, so a leaked URL grants deployment *viewing* for at most the token's remaining
  * lifetime and nothing else.
  */
@@ -165,16 +162,7 @@ async function authenticateEventStream(request: FastifyRequest, env: Env, pool: 
   const query = request.query as { token?: string };
   const token = query.token?.startsWith(' ') ? query.token.slice(1) : query.token;
   if (!token) throw new UnauthorizedError('Missing bearer token');
-  let claims;
-  try {
-    claims = verifyAuthToken(env, token);
-  } catch {
-    throw new UnauthorizedError('Invalid or expired token');
-  }
-  if (await isTokenRevoked(pool, claims.jti)) throw new UnauthorizedError('This session has been logged out');
-  const user = await findUserById(pool, claims.sub);
-  if (!user || user.status !== 'active') throw new UnauthorizedError('Account is not active');
-  return { userId: claims.sub, role: user.role };
+  return authenticateToken(token, env, pool);
 }
 
 const TERMINAL_STATUSES = new Set(['succeeded', 'failed', 'cancelled', 'rolled_back']);

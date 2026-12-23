@@ -5,6 +5,7 @@ import { loadEnv } from '../../src/config/env';
 import { buildApp } from '../../src/app';
 import { PgliteClient } from '../../database/db-client';
 import { migrateUp } from '../../database/migrate';
+import { registerAndLogin } from '../helpers/register-account';
 import { signAuthToken } from '../../src/lib/jwt';
 import { hashPassword } from '../../src/lib/password';
 import { findUserById } from '../../src/db/users';
@@ -65,13 +66,7 @@ describe('customer username, nine-digit Customer ID and rotating Security PIN', 
   }
 
   async function registerOk(email: string, username?: string) {
-    const res = await register(email, username);
-    expect(res.statusCode, res.body).toBe(201);
-    return res.json() as {
-      user: { id: string; username: string; customerId: string; emailVerified: boolean };
-      token: string;
-      securityPin: { set: boolean; nextRotationAt: string };
-    };
+    return registerAndLogin(app(), db, { email, password: 'correct-horse-battery', fullName: 'Test Person', username });
   }
 
   /** Marks the account's email verified the way the real verification action would. */
@@ -82,8 +77,8 @@ describe('customer username, nine-digit Customer ID and rotating Security PIN', 
   async function createStaff(role: 'admin' | 'super_admin', email = `${role}-${randomUUID()}@example.com`) {
     const id = randomUUID();
     await db.query(
-      `INSERT INTO users (id, email, password_hash, full_name, role, username, customer_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+      `INSERT INTO users (id, email, password_hash, full_name, role, username, customer_id, email_verified_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7, now())`,
       [
         id,
         email,
@@ -292,7 +287,7 @@ describe('customer username, nine-digit Customer ID and rotating Security PIN', 
     it('preserves the six-digit identifier of accounts created before 0085', async () => {
       const id = randomUUID();
       await db.query(
-        `INSERT INTO users (id,email,password_hash,full_name,username,customer_id) VALUES ($1,$2,$3,$4,$5,$6)`,
+        `INSERT INTO users (id,email,password_hash,full_name,username,customer_id,email_verified_at) VALUES ($1,$2,$3,$4,$5,$6, now())`,
         [id, 'legacy@example.com', await hashPassword('correct-horse-battery'), 'Legacy', 'legacyuser', '000042']
       );
       const stored = await findUserById(db, id);
@@ -453,7 +448,7 @@ describe('customer username, nine-digit Customer ID and rotating Security PIN', 
   describe('email verification before viewing the PIN', () => {
     it('requires a verified email address before a code is even sent', async () => {
       const { user, token } = await registerOk('unverified@example.com');
-      expect((await findUserById(db, user.id))!.email_verified_at).toBeNull();
+      await db.query(`UPDATE users SET email_verified_at = NULL WHERE id = $1`, [user.id]);
       const res = await app().inject({
         method: 'POST',
         url: '/api/v1/account/security-pin/view',
@@ -461,6 +456,7 @@ describe('customer username, nine-digit Customer ID and rotating Security PIN', 
         payload: {},
       });
       expect(res.statusCode).toBe(403);
+      expect(res.json().error).toBe('EMAIL_VERIFICATION_REQUIRED');
       expect(res.body).not.toContain('securityPin');
     });
 

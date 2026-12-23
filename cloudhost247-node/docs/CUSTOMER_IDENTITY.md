@@ -11,7 +11,8 @@ This document is the contract for the customer identity layer: migrations
 5. the legacy rotating four-digit **Security Number**,
 6. **admin user management** (including soft deletion),
 7. **support mode** — an administrator temporarily working inside a customer's account,
-8. email verification and password recovery, and
+8. email verification and password recovery (verification is mandatory for every role: see
+   `EMAIL_VERIFICATION.md`), and
 9. TOTP multi-factor authentication and recovery codes.
 
 Everything here is additive: `users.id` (uuid) is still the primary key, every existing foreign
@@ -209,7 +210,10 @@ A four-digit code that rotates every 24 hours by default.
 * **Storage**: `users.security_number_hash` holds a bcrypt hash (cost 12) and nothing else. The
   plaintext is never persisted, never logged, never placed in a JWT, never written to an audit
   row, and never returned to an administrator. It appears exactly once — in the response body of
-  the request that generated it, to the account's owner.
+  the request that generated it, to the account's owner. Registration generates one but does not
+  return it, because the caller has not yet shown that the address is theirs
+  ([EMAIL_VERIFICATION.md](EMAIL_VERIFICATION.md)). A new customer issues a fresh one from account
+  security after logging in.
 * **Lifecycle columns**: `security_number_created_at`, `security_number_expires_at`,
   `security_number_version` (incremented on every rotation, which is what kills the old value),
   and `security_number_initialized` (false for legacy accounts and after an admin forces
@@ -322,6 +326,8 @@ From migration 0085:
 `security_pin_verification_failed`, `security_pin_revealed`, `account_recovery_requested`,
 `account_recovery_approved`, `account_recovery_rejected`.
 
+From migration 0138: see `docs/EMAIL_VERIFICATION.md`.
+
 `auth_audit_log` carries the corresponding `event_type` values (widened by 0085) for sign-in-shaped
 events: `username_changed`, `security_pin_rotated`, `security_pin_view_challenge_requested`,
 `security_pin_view_challenge_resent`, `security_pin_view_verification_failed`, `security_pin_viewed`,
@@ -396,9 +402,10 @@ codes. It is deliberately a full login boundary—not merely an account-page pre
 * Accepted TOTP timesteps are recorded, preventing replay of the same authenticator code within
   its validity period. A one-period clock-skew allowance is supported.
 * Enrollment and disable are blocked in delegated support mode and audit all enrollment,
-  challenge, failure, enable, disable, and recovery-code events. Passkeys/WebAuthn remain a
-  separate future module because they require a reviewed relying-party and origin-registration
-  policy.
+  challenge, failure, enable, disable, and recovery-code events.
+* Passkeys can be added in account security and used to log in. They are bound to the origin in
+  `APP_URL`, so a passkey stops working if the site moves to another hostname. MFA, when enabled, is
+  still asked for after a passkey.
 
 ## 12. Degradation: what happens when something is not configured
 

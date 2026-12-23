@@ -55,7 +55,7 @@ describe('server OS catalog and infrastructure boundaries', () => {
   });
 
   it('creates an unpaid server order without provider work, then queues exactly once after authoritative payment',async()=>{
-    const user=await createUser(db,{id:randomUUID(),email:`order-${randomUUID()}@example.com`,passwordHash:'hash',fullName:'Order Customer'});
+    const user=await createUser(db,{ emailVerifiedAt: new Date(), id:randomUUID(),email:`order-${randomUUID()}@example.com`,passwordHash:'hash',fullName:'Order Customer'});
     const product=await createProduct(db,{id:randomUUID(),slug:`compute-${randomUUID()}`,name:'Test Compute',productType:'hosting',status:'active',visibility:'public'});
     const plan=await createPlan(db,{id:randomUUID(),productId:product.id,slug:`vps-${randomUUID()}`,name:'Test VPS',status:'active'});
     await createPricing(db,{id:randomUUID(),planId:plan.id,billingPeriod:'monthly',currency:'USD',amount:12,effectiveStatus:'published'});
@@ -120,7 +120,7 @@ describe('server OS catalog and infrastructure boundaries', () => {
   });
 
   it('deduplicates provisioning jobs and permanently fails closed for an inactive provider',async()=>{
-    const user=await createUser(db,{id:randomUUID(),email:`provision-${randomUUID()}@example.com`,passwordHash:'hash',fullName:'Provision Customer'});
+    const user=await createUser(db,{ emailVerifiedAt: new Date(), id:randomUUID(),email:`provision-${randomUUID()}@example.com`,passwordHash:'hash',fullName:'Provision Customer'});
     const providerId=randomUUID();const serverId=randomUUID();
     await db.query(`INSERT INTO infrastructure_providers(id,name,slug,provider_type,adapter,status) VALUES($1,'Inactive provider',$2,'HETZNER','hetzner','DISABLED')`,[providerId,`inactive-${providerId}`]);
     await db.query(`INSERT INTO servers(id,name,hostname,server_type,status,customer_id,provider_id,operating_system_version_id,architecture,provisioning_status) VALUES($1,'queued-vps','queued.example.test','VPS','queued',$2,$3,'20000000-0000-0000-0000-000000000006','x86_64','QUEUED')`,[serverId,user.id,providerId]);
@@ -137,7 +137,7 @@ describe('server OS catalog and infrastructure boundaries', () => {
   });
 
   it('persists real adapter evidence and marks READY only after provider, IP, SSH, and health checks pass',async()=>{
-    const user=await createUser(db,{id:randomUUID(),email:`healthy-${randomUUID()}@example.com`,passwordHash:'hash',fullName:'Healthy Customer'});
+    const user=await createUser(db,{ emailVerifiedAt: new Date(), id:randomUUID(),email:`healthy-${randomUUID()}@example.com`,passwordHash:'hash',fullName:'Healthy Customer'});
     const product=await createProduct(db,{id:randomUUID(),slug:`healthy-product-${randomUUID()}`,name:'Healthy Compute',productType:'hosting',status:'active',visibility:'public'});
     const plan=await createPlan(db,{id:randomUUID(),productId:product.id,slug:`healthy-plan-${randomUUID()}`,name:'Healthy VPS',status:'active'});
     const providerId=randomUUID(),regionId=randomUUID(),imageId=randomUUID(),configurationId=randomUUID(),serverId=randomUUID(),orderId=randomUUID(),sshKeyId=randomUUID();
@@ -169,7 +169,7 @@ describe('server OS catalog and infrastructure boundaries', () => {
   });
 
   it('moves deployment and provisioning rows atomically when cancelling and retrying',async()=>{
-    const user=await createUser(db,{id:randomUUID(),email:`queue-${randomUUID()}@example.com`,passwordHash:'hash',fullName:'Queue User'});
+    const user=await createUser(db,{ emailVerifiedAt: new Date(), id:randomUUID(),email:`queue-${randomUUID()}@example.com`,passwordHash:'hash',fullName:'Queue User'});
     const providerId=randomUUID(),serverId=randomUUID();
     await db.query(`INSERT INTO infrastructure_providers(id,name,slug,provider_type,adapter,status) VALUES($1,'Queue provider',$2,'OTHER','generic_http','ACTIVE')`,[providerId,`queue-${providerId}`]);
     await db.query(`INSERT INTO servers(id,name,hostname,server_type,status,customer_id,provider_id,provider_server_id,operating_system_version_id,architecture,provisioning_status) VALUES($1,'queue-vps','queue.example.test','VPS','active',$2,$3,'remote-queue','20000000-0000-0000-0000-000000000006','x86_64','READY')`,[serverId,user.id,providerId]);
@@ -193,8 +193,8 @@ describe('server OS catalog and infrastructure boundaries', () => {
   });
 
   it('does not reveal or act on a server owned by another customer',async()=>{
-    const owner=await createUser(db,{id:randomUUID(),email:`owner-${randomUUID()}@example.com`,passwordHash:'hash',fullName:'Owner'});
-    const other=await createUser(db,{id:randomUUID(),email:`other-${randomUUID()}@example.com`,passwordHash:'hash',fullName:'Other'});
+    const owner=await createUser(db,{ emailVerifiedAt: new Date(), id:randomUUID(),email:`owner-${randomUUID()}@example.com`,passwordHash:'hash',fullName:'Owner'});
+    const other=await createUser(db,{ emailVerifiedAt: new Date(), id:randomUUID(),email:`other-${randomUUID()}@example.com`,passwordHash:'hash',fullName:'Other'});
     const serverId=randomUUID();
     await db.query(`INSERT INTO servers(id,name,hostname,server_type,status,customer_id,operating_system_version_id,architecture,provisioning_status) VALUES($1,'private-vps','private.example.test','VPS','active',$2,'20000000-0000-0000-0000-000000000006','x86_64','READY')`,[serverId,owner.id]);
     const token=signAuthToken(env,{sub:other.id,role:'customer',email:other.email});
@@ -209,7 +209,7 @@ describe('server OS catalog and infrastructure boundaries', () => {
   });
 
   it('queues capability-backed snapshot operations for owned servers', async () => {
-    const user = await createUser(db, { id: randomUUID(), email: `ops-${randomUUID()}@example.com`, passwordHash: 'hash', fullName: 'Ops User' });
+    const user = await createUser(db, { emailVerifiedAt: new Date(), id: randomUUID(), email: `ops-${randomUUID()}@example.com`, passwordHash: 'hash', fullName: 'Ops User' });
     const providerId = randomUUID();
     const serverId = randomUUID();
     await db.query(`INSERT INTO infrastructure_providers(id,name,slug,provider_type,adapter,status) VALUES($1,'Ops provider',$2,'OTHER','generic_http','ACTIVE')`, [providerId, `ops-${providerId}`]);

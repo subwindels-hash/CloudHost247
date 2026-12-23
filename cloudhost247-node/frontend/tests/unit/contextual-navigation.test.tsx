@@ -5,6 +5,7 @@ import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import LoginPage from '../../src/pages/LoginPage';
 import RegisterPage from '../../src/pages/RegisterPage';
+import VerifyEmailPage from '../../src/pages/VerifyEmailPage';
 import DomainsMarketingPage from '../../src/pages/DomainsMarketingPage';
 import AiBuilderPage from '../../src/pages/platform/AiBuilderPage';
 import DomainSearchPage from '../../src/pages/domains/SearchPage';
@@ -16,7 +17,8 @@ import { safeReturnTo } from '../../src/lib/return-to';
 vi.mock('../../src/lib/api', () => ({
   apiFetch: vi.fn(async (url: string) => {
     if (url === '/api/auth/login') return { token: 'token', user: { id: 'u1', email: 'ada@example.com', fullName: 'Ada', role: 'customer' } };
-    if (url === '/api/auth/register') return { token: 'token', user: { id: 'u1', email: 'ada@example.com', fullName: 'Ada', role: 'customer' }, emailVerification: { queued: true } };
+    if (url === '/api/auth/register') return { message: 'Check your inbox.' };
+    if (url === '/api/auth/email-verification/confirm') return { message: 'Verified.' };
     if (url === '/api/v1/domain-services/search') return { status: 'completed', results: [{ domainName: 'example.com', availabilityStatus: 'available', registrationPrice: '12', renewalPrice: '12', transferPrice: '12', currency: 'USD' }] };
     if (url.includes('/engines')) return { engines: [] };
     return { projects: [] };
@@ -50,17 +52,28 @@ describe('contextual navigation', () => {
     expect((await screen.findByTestId('location')).textContent).toBe('/cart?item=1');
   });
 
-  it('carries the homepage idea through account creation into the builder', async () => {
-    render(<MemoryRouter initialEntries={['/register?idea=A%20design%20studio%20website']}><Routes>
-      <Route path="/register" element={<RegisterPage />} /><Route path="/websites/ai-builder" element={<AiBuilderPage />} />
+  it('carries the homepage idea through account creation and email verification into the builder', async () => {
+    const visit = (path: string) => render(<MemoryRouter initialEntries={[path]}><Routes>
+      <Route path="/register" element={<RegisterPage />} /><Route path="/verify-email" element={<VerifyEmailPage />} />
+      <Route path="/login" element={<LoginPage />} /><Route path="/websites/ai-builder" element={<AiBuilderPage />} />
     </Routes></MemoryRouter>);
+    visit('/register?idea=A%20design%20studio%20website');
     await userEvent.type(screen.getByLabelText('Full name'), 'Ada Lovelace');
     await userEvent.type(screen.getByLabelText('Email address'), 'ada@example.com');
     await userEvent.type(screen.getByLabelText('Password'), 'correct-horse');
     await userEvent.type(screen.getByLabelText('Confirm password'), 'correct-horse');
     await userEvent.click(screen.getByRole('checkbox'));
     await userEvent.click(screen.getByRole('button', { name: 'Register' }));
-    expect((await screen.findByLabelText(/What does it do/) as HTMLTextAreaElement).value).toBe('A design studio website');
+    expect(await screen.findByRole('heading', { name: 'Verify Your Email Address' })).toBeTruthy();
+    expect(screen.queryByLabelText(/What does it do/)).toBeNull();
+    // The emailed link opens in a new tab, which shares nothing with this one but local storage.
+    cleanup();
+    visit('/verify-email?token=abc');
+    await userEvent.click(screen.getByRole('button', { name: 'Verify email address' }));
+    await userEvent.type(await screen.findByLabelText('Email address'), 'ada@example.com');
+    await userEvent.type(screen.getByLabelText('Password'), 'correct-horse');
+    await userEvent.click(screen.getByRole('button', { name: 'Login' }));
+    expect((await screen.findByLabelText(/What does it do/, {}, { timeout: 5000 }) as HTMLTextAreaElement).value).toBe('A design studio website');
   });
 
   it('prefills the AI brief for a signed-in customer', () => {

@@ -20,6 +20,7 @@ import {
 } from '../services/security-pin-service';
 import { notifySecurityPinRotated } from '../services/notification-service';
 import { recordAuditBestEffort } from '../lib/audit';
+import { deleteExpiredUnverifiedAccounts, postponeUnverifiedDeadlines, type UnverifiedCleanupResult } from '../services/unverified-account-cleanup-service';
 
 export const HEALTHCHECK_PERIOD_MINUTES = 5;
 export const SUBSCRIPTION_GRACE_DEFAULT_DAYS = 7;
@@ -225,4 +226,27 @@ export async function sweepSecurityPinNotices(db: Queryable, batchSize = 200): P
     }
   }
   return notified;
+}
+
+/** Hourly, so a deadline is honoured the hour it passes rather than up to a day later. */
+export const UNVERIFIED_ACCOUNT_SWEEP_INTERVAL_MS = 60 * 60_000;
+
+/**
+ * Deletes accounts that were never verified within five days.
+ *
+ * While outbound email is not configured it deletes nothing and returns null: no link can be sent, so
+ * nobody can verify, administrators included. The five days do not run in that time either. Deadlines
+ * are kept four to five days ahead, so that switching email on starts a fair period rather than
+ * making every waiting account overdue at once.
+ */
+export async function sweepUnverifiedAccounts(
+  db: Queryable,
+  options: { source?: NodeJS.ProcessEnv; onError?: (userId: string, error: unknown) => void } = {}
+): Promise<UnverifiedCleanupResult | null> {
+  const source = options.source ?? process.env;
+  if (!source.NOTIFICATION_EMAIL_WEBHOOK_URL || !source.NOTIFICATION_EMAIL_WEBHOOK_TOKEN) {
+    await postponeUnverifiedDeadlines(db);
+    return null;
+  }
+  return deleteExpiredUnverifiedAccounts(db, { onError: options.onError });
 }

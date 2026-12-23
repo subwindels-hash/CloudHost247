@@ -31,7 +31,7 @@ describe('Phase 16 — refund idempotency hardening [integration]', () => {
 
   async function seed() {
     const cust = randomUUID(); const admin = randomUUID();
-    await client.query(`INSERT INTO users (id, email, password_hash, full_name, role, status) VALUES ($1,$2,'h','C','customer','active'),($3,$4,'h','A','admin','active')`,
+    await client.query(`INSERT INTO users (id, email, password_hash, full_name, role, status, email_verified_at) VALUES ($1,$2,'h','C','customer','active', now()),($3,$4,'h','A','admin','active', now())`,
       [cust, `p16c-${randomUUID().slice(0,4)}@example.com`, admin, `p16a-${randomUUID().slice(0,4)}@example.com`]);
     return { cust, admin };
   }

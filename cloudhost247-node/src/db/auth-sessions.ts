@@ -16,7 +16,12 @@ import { revokeToken } from './revoked-tokens';
  *     revoking the token would show a session as revoked while it still worked.
  */
 
-export type SessionRevocationReason = 'customer_revoked' | 'customer_revoked_others' | 'logout';
+export type SessionRevocationReason =
+  | 'customer_revoked'
+  | 'customer_revoked_others'
+  | 'logout'
+  | 'email_changed'
+  | 'account_deleted';
 
 /**
  * A row as Postgres returns it — snake_case column names, matching every other row type in this
@@ -183,6 +188,21 @@ export async function revokeOtherAuthSessions(
     await revokeToken(pool, { jti: row.jti, userId: input.userId, expiresAt: new Date(row.expires_at) });
   }
   return rows.length;
+}
+
+/**
+ * Stamps every live session row revoked. Inventory only: the caller must also have made the tokens
+ * unusable in the same transaction (bumping `auth_session_version`, or deleting the account), which
+ * unlike a per-token denylist also covers tokens that never had a session row.
+ */
+export async function markAllAuthSessionsRevoked(
+  pool: Queryable,
+  input: { userId: string; reason: SessionRevocationReason }
+): Promise<void> {
+  await pool.query(
+    `UPDATE auth_sessions SET revoked_at = now(), revoked_reason = $2 WHERE user_id = $1 AND revoked_at IS NULL`,
+    [input.userId, input.reason]
+  );
 }
 
 /**

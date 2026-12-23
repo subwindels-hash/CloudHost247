@@ -29,7 +29,7 @@ describe('public contact form', () => {
 
       const adminId = randomUUID();
       const customerId = randomUUID();
-      await db.query(`INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,'admin@example.com','unused','Admin','admin'), ($2,'customer@example.com','unused','Customer','customer')`, [adminId, customerId]);
+      await db.query(`INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,'admin@example.com','unused','Admin','admin', now()), ($2,'customer@example.com','unused','Customer','customer', now())`, [adminId, customerId]);
       const admin = { authorization: `Bearer ${signAuthToken(env, { sub: adminId, email: 'admin@example.com', role: 'admin' })}` };
       const customer = { authorization: `Bearer ${signAuthToken(env, { sub: customerId, email: 'customer@example.com', role: 'customer' })}` };
       const list = await app.inject({ method: 'GET', url: '/api/v1/inbox/conversations', headers: admin });

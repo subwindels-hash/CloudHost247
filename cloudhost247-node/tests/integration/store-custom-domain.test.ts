@@ -48,8 +48,8 @@ describe('store custom domains (H07)', () => {
     const userId = randomUUID();
     const passwordHash = await hashPassword('correct-horse-battery');
     await db.query(
-      `INSERT INTO users (id, email, password_hash, full_name, role, status, username)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      `INSERT INTO users (id, email, password_hash, full_name, role, status, username, email_verified_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, now())`,
       [userId, email, passwordHash, email.split('@')[0], role, 'active', email.split('@')[0]],
     );
     const token = signAuthToken(env, { sub: userId, role, email });

@@ -48,7 +48,7 @@ describe('rescue mode', () => {
   beforeAll(async () => {
     db = new PGlite();
     await migrateUp(new PgliteClient(db), { isProduction: false });
-    const owner = await createUser(db, {
+    const owner = await createUser(db, { emailVerifiedAt: new Date(),
       id: randomUUID(), email: `rescue-${randomUUID()}@example.com`, passwordHash: 'hash', fullName: 'Rescue Owner',
     });
     ownerId = owner.id;
@@ -71,7 +71,7 @@ describe('rescue mode', () => {
 
   it('does not expose another customer\'s server, even with a valid session', async () => {
     const { serverId } = await seedServer({ adapter: 'hetzner', capabilities: { rescue: true } });
-    const intruder = await createUser(db, {
+    const intruder = await createUser(db, { emailVerifiedAt: new Date(),
       id: randomUUID(), email: `intruder-${randomUUID()}@example.com`, passwordHash: 'hash', fullName: 'Intruder',
     });
     const app = buildApp(env, { serveFrontend: false, pool: db });

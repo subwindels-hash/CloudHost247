@@ -32,10 +32,10 @@ describe('SSL Certificates & Firewall Security APIs Integration', () => {
 
     // Seed test users and server with a control panel (cPanel)
     await client.exec(`
-      INSERT INTO users (id, email, password_hash, full_name, role, status)
+      INSERT INTO users (id, email, password_hash, full_name, role, status, email_verified_at)
       VALUES 
-        ('${userId}', 'owner@example.com', 'hash', 'Server Owner', 'customer', 'active'),
-        ('${otherId}', 'other@example.com', 'hash', 'Other User', 'customer', 'active');
+        ('${userId}', 'owner@example.com', 'hash', 'Server Owner', 'customer', 'active', now()),
+        ('${otherId}', 'other@example.com', 'hash', 'Other User', 'customer', 'active', now());
 
       INSERT INTO servers (id, customer_id, name, hostname, server_type, status, control_panel_id, cpu_cores, memory_mb, storage_mb)
       VALUES 

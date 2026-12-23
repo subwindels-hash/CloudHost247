@@ -5,7 +5,7 @@ import AuthFrame from '../components/AuthFrame';
 import { apiFetch } from '../lib/api';
 import { setSession, type StoredUser } from '../lib/auth';
 import { usePageMeta } from '../lib/usePageMeta';
-import { authLink, safeReturnTo } from '../lib/return-to';
+import { authLink, landingPathFor, safeReturnTo } from '../lib/return-to';
 
 interface AuthResponse {
   user?: StoredUser;
@@ -39,7 +39,11 @@ export default function LoginPage() {
     locationState?.recoveryMessage ? { kind: 'ok', text: locationState.recoveryMessage } : null
   );
   const returnTo = safeReturnTo(locationState?.from) ?? safeReturnTo(new URLSearchParams(location.search).get('next'));
-  const redirectTo = returnTo ?? '/dashboard';
+
+  function enter(user: StoredUser) {
+    if (user.emailVerified === false) navigate('/verify-email', { replace: true, state: { from: returnTo } });
+    else navigate(returnTo ?? landingPathFor(user.role), { replace: true });
+  }
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -54,7 +58,7 @@ export default function LoginPage() {
         if (!res.token || !res.user) throw new Error('Multi-factor authentication did not complete the login');
         setSession(res.token, res.user);
         setMessage({ kind: 'ok', text: `Welcome back, ${res.user.fullName}.` });
-        navigate(redirectTo, { replace: true });
+        enter(res.user);
         return;
       }
 
@@ -73,7 +77,7 @@ export default function LoginPage() {
       if (!res.token || !res.user) throw new Error('Login did not return a session');
       setSession(res.token, res.user);
       setMessage({ kind: 'ok', text: `Welcome back, ${res.user.fullName}.` });
-      navigate(redirectTo, { replace: true });
+      enter(res.user);
     } catch (err) {
       setMessage({ kind: 'error', text: err instanceof Error ? err.message : 'Login failed' });
     } finally {
@@ -89,8 +93,12 @@ export default function LoginPage() {
       const response=await startAuthentication({optionsJSON:start.options});
       const result=await apiFetch<AuthResponse>('/api/auth/passkeys/login/verify',{method:'POST',body:JSON.stringify({challengeId:start.challengeId,response})});
       if(result.mfaRequired&&result.mfaToken){setMfaToken(result.mfaToken);setMessage({kind:'ok',text:'Passkey verified. Enter your multi-factor code to finish logging in.'});return;}
-      if(!result.token||!result.user)throw new Error('Passkey login did not return a session'); setSession(result.token,result.user);navigate(redirectTo,{replace:true});
-    } catch(err){setMessage({kind:'error',text:err instanceof Error?err.message:'Could not verify passkey.'});} finally {setSubmitting(false);}
+      if(!result.token||!result.user)throw new Error('Passkey login did not return a session'); setSession(result.token,result.user);enter(result.user);
+    } catch(err){
+      // The browser reports "cancelled" and "no such passkey here" the same way, on purpose.
+      const unused=err instanceof Error&&err.name==='NotAllowedError';
+      setMessage({kind:'error',text:unused?'No passkey was used. If this device has none for your account, log in with your password.':err instanceof Error?err.message:'Could not verify passkey.'});
+    } finally {setSubmitting(false);}
   }
 
   function startOver() {
@@ -186,7 +194,7 @@ export default function LoginPage() {
       <div className="ch247-auth__links">
         <Link to="/forgot-password">Forgot your password?</Link>
         <Link to={authLink('/register', returnTo)}>Create an account</Link>
-        <Link to="/verify-email">Resend a verification email</Link>
+        <Link to="/verify-email">Verify your email address</Link>
       </div>
     </AuthFrame>
   );

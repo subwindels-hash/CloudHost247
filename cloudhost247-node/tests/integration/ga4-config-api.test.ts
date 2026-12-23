@@ -18,7 +18,7 @@ describe('GA4 configuration slice', () => {
     app = buildApp(env, { pool: db, serveFrontend: false });
     async function user(role: 'admin' | 'customer') {
       const id = randomUUID(); const email = `${id}@example.test`;
-      await db.query(`INSERT INTO users(id,email,password_hash,full_name,role) VALUES($1,$2,'unused',$3,$3)`, [id, email, role]);
+      await db.query(`INSERT INTO users(id,email,password_hash,full_name,role,email_verified_at) VALUES($1,$2,'unused',$3,$3, now())`, [id, email, role]);
       return `Bearer ${signAuthToken(env, { sub: id, email, role })}`;
     }
     admin = await user('admin'); customer = await user('customer');

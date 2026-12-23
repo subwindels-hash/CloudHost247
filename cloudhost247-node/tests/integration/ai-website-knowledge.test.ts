@@ -316,8 +316,8 @@ describe('AI support endpoints', () => {
   async function adminToken(role: 'staff' | 'admin' | 'super_admin' = 'admin') {
     const id = randomUUID();
     await db.query(
-      `INSERT INTO users (id, email, password_hash, full_name, role, status)
-       VALUES ($1, $2, $3, 'Knowledge Admin', $4, 'active')`,
+      `INSERT INTO users (id, email, password_hash, full_name, role, status, email_verified_at)
+       VALUES ($1, $2, $3, 'Knowledge Admin', $4, 'active', now())`,
       [id, `${role}-${id.slice(0, 8)}@example.test`, await hashPassword('Test-password-123'), role]
     );
     return signAuthToken(env, { sub: id, role, email: `${role}-${id.slice(0, 8)}@example.test` });
@@ -619,8 +619,8 @@ describe('AI support endpoints', () => {
   async function customerToken(label: string): Promise<string> {
     const id = randomUUID();
     await db.query(
-      `INSERT INTO users (id, email, password_hash, full_name, role, status)
-       VALUES ($1, $2, $3, 'Isolation Customer', 'customer', 'active')`,
+      `INSERT INTO users (id, email, password_hash, full_name, role, status, email_verified_at)
+       VALUES ($1, $2, $3, 'Isolation Customer', 'customer', 'active', now())`,
       [id, `${label}-${id.slice(0, 8)}@example.test`, await hashPassword('Test-password-123')]
     );
     return signAuthToken(env, { sub: id, role: 'customer', email: `${label}-${id.slice(0, 8)}@example.test` });

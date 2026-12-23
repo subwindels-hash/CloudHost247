@@ -31,7 +31,7 @@ describe('canonical Meta Pixel configuration', () => {
   afterEach(async () => { await app.close(); await db.close(); });
   async function user(role: 'admin' | 'customer' | 'staff' | 'super_admin') {
     const id = randomUUID();
-    await db.query(`INSERT INTO users(id,email,password_hash,full_name,role) VALUES($1,$2,'unused',$3,$4)`, [id, `${role}-${id}@example.test`, role, role]);
+    await db.query(`INSERT INTO users(id,email,password_hash,full_name,role,email_verified_at) VALUES($1,$2,'unused',$3,$4, now())`, [id, `${role}-${id}@example.test`, role, role]);
     return signAuthToken(env, { sub: id, email: `${role}@example.test`, role });
   }
   const auth = (token: string) => ({ authorization: `Bearer ${token}` });

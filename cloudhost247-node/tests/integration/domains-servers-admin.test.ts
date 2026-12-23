@@ -40,7 +40,7 @@ describe('domains, servers admin, platform settings, audit', () => {
 
   async function createUser(email: string, role = 'customer') {
     const userId = randomUUID();
-    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role) VALUES ($1,$2,$3,$4,$5)`, [
+    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role, email_verified_at) VALUES ($1,$2,$3,$4,$5, now())`, [
       userId,
       email,
       await hashPassword('correct-horse-battery'),

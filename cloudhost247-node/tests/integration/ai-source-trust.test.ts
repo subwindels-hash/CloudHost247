@@ -22,7 +22,7 @@ describe('source trust on migrated SQL and real routes', () => {
   afterEach(async () => { await db.close(); });
   async function token(role: 'staff' | 'admin' | 'customer') {
     const id = randomUUID(), email = `${id}@example.test`;
-    await db.query(`INSERT INTO users (id,email,password_hash,full_name,role,status) VALUES ($1,$2,$3,'Test reviewer',$4,'active')`, [id,email,await hashPassword('Test-password-123'),role]);
+    await db.query(`INSERT INTO users (id,email,password_hash,full_name,role,status,email_verified_at) VALUES ($1,$2,$3,'Test reviewer',$4,'active', now())`, [id,email,await hashPassword('Test-password-123'),role]);
     return signAuthToken(env, { sub: id, role, email });
   }
   it('compares peers outside the search result and keeps conflict trace private during handoff', async () => {

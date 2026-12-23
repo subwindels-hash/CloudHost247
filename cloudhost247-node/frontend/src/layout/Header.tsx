@@ -118,7 +118,8 @@ export default function Header() {
         </div>
       </div>
 
-      {token ? (
+      {/* Every one of these leads back to the verification page until the address is verified. */}
+      {token && user?.emailVerified !== false ? (
         <div className="ch247-subnav hg-subnav">
           <nav className="hg-nav__bar" aria-label={t('header.account.navLabel')}>
             {ACCOUNT_LINKS.map((link) => (

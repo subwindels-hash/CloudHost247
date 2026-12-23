@@ -47,7 +47,7 @@ describe('payment API (/api/v1/invoices/:id/payments, /api/v1/payments/:id, /api
   async function createCustomer(email: string): Promise<{ userId: string; token: string }> {
     const userId = randomUUID();
     const passwordHash = await hashPassword('correct-horse-battery');
-    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role) VALUES ($1, $2, $3, $4, 'customer')`, [
+    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role, email_verified_at) VALUES ($1, $2, $3, $4, 'customer', now())`, [
       userId,
       email,
       passwordHash,
@@ -60,7 +60,7 @@ describe('payment API (/api/v1/invoices/:id/payments, /api/v1/payments/:id, /api
   async function createUserWithRole(role: 'admin' | 'super_admin', email?: string): Promise<{ userId: string; token: string }> {
     const userId = randomUUID();
     const userEmail = email ?? `${role}-${userId}@example.com`;
-    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role) VALUES ($1, $2, $3, $4, $5)`, [
+    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role, email_verified_at) VALUES ($1, $2, $3, $4, $5, now())`, [
       userId,
       userEmail,
       'not-a-real-hash',

@@ -51,7 +51,7 @@ describe('CLOUDHOST247 public SEO surface', () => {
   async function createOwner(email: string): Promise<string> {
     const id = randomUUID();
     await db.query(
-      `INSERT INTO users (id, email, password_hash, full_name, role) VALUES ($1, $2, $3, $4, 'customer')`,
+      `INSERT INTO users (id, email, password_hash, full_name, role, email_verified_at) VALUES ($1, $2, $3, $4, 'customer', now())`,
       [id, email, await hashPassword('password123'), 'Site Owner']
     );
     return id;

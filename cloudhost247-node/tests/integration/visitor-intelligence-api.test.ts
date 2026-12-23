@@ -41,7 +41,7 @@ describe('first-party Visitor Intelligence API', () => {
   async function makeUser(role: 'admin' | 'super_admin' | 'customer' | 'staff') {
     const id = randomUUID();
     const email = `${role}-${id}@example.test`;
-    await db.query(`INSERT INTO users(id,email,password_hash,full_name,role) VALUES($1,$2,'unused',$3,$4)`, [id, email, role, role]);
+    await db.query(`INSERT INTO users(id,email,password_hash,full_name,role,email_verified_at) VALUES($1,$2,'unused',$3,$4, now())`, [id, email, role, role]);
     return signAuthToken(env, { sub: id, email, role });
   }
   const auth = (token: string) => ({ authorization: `Bearer ${token}` });

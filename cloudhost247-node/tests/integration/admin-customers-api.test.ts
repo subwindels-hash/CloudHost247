@@ -40,7 +40,7 @@ describe('staff customer-management API (/api/v1/admin/customers, /api/v1/admin/
   async function createUserWithRole(role: 'customer' | 'admin' | 'super_admin', email?: string): Promise<{ userId: string; token: string; email: string }> {
     const userId = randomUUID();
     const userEmail = email ?? `${role}-${userId}@example.com`;
-    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role) VALUES ($1, $2, $3, $4, $5)`, [
+    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role, email_verified_at) VALUES ($1, $2, $3, $4, $5, now())`, [
       userId,
       userEmail,
       'not-a-real-hash',

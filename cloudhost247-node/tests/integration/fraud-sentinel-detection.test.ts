@@ -82,8 +82,8 @@ describe('Fraud Sentinel detection (integration)', () => {
     const id = randomUUID();
     // An account that is 400 days old: "new account" rules must not fire on the fixtures below.
     await db.query(
-      `INSERT INTO users (id, email, password_hash, full_name, role, status, created_at, updated_at)
-       VALUES ($1,$2,'hash',$3,$4,'active',$5::timestamptz,$5::timestamptz)`,
+      `INSERT INTO users (id, email, password_hash, full_name, role, status, created_at, updated_at, email_verified_at)
+       VALUES ($1,$2,'hash',$3,$4,'active',$5::timestamptz,$5::timestamptz, now())`,
       [id, email, `User ${email}`, role, daysBefore(400).toISOString()]
     );
     return id;

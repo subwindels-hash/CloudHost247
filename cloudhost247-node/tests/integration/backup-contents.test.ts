@@ -58,7 +58,7 @@ describe('backup contents (0068)', () => {
 
     const userId = randomUUID();
     const email = `owner-${userId}@example.com`;
-    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role) VALUES ($1,$2,$3,'T','customer')`, [
+    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role, email_verified_at) VALUES ($1,$2,$3,'T','customer', now())`, [
       userId,
       email,
       await hashPassword('correct-horse-battery'),
@@ -190,7 +190,7 @@ describe('backup includes report (0070)', () => {
       )
     ).rows[0];
     const userId = randomUUID();
-    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role) VALUES ($1,$2,$3,'T','customer')`, [
+    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role, email_verified_at) VALUES ($1,$2,$3,'T','customer', now())`, [
       userId,
       `includes-${userId}@example.com`,
       await hashPassword('correct-horse-battery'),

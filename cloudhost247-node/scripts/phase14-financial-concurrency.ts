@@ -17,7 +17,7 @@ const suffix = randomUUID().slice(0, 6);
 
 async function seedPaidInvoice(amountCentsDollars: number) {
   const cust = randomUUID(); const admin = randomUUID();
-  await pool.query(`INSERT INTO users (id, email, password_hash, full_name, role, status) VALUES ($1,$2,'h','C','customer','active'),($3,$4,'h','A','admin','active')`,
+  await pool.query(`INSERT INTO users (id, email, password_hash, full_name, role, status, email_verified_at) VALUES ($1,$2,'h','C','customer','active',now()),($3,$4,'h','A','admin','active',now())`,
     [cust, `p14c-${randomUUID().slice(0,4)}-${suffix}@example.com`, admin, `p14adm-${randomUUID().slice(0,4)}-${suffix}@example.com`]);
   const orderId = randomUUID(); const invoiceId = randomUUID();
   await pool.query(`INSERT INTO orders (id, user_id, currency, subtotal_amount, total_amount, status, payment_status) VALUES ($1,$2,'USD',$3,$3,'completed','paid')`, [orderId, cust, amountCentsDollars]);
@@ -28,7 +28,7 @@ async function seedPaidInvoice(amountCentsDollars: number) {
 
 async function seedUnpaidInvoice() {
   const cust = randomUUID(); const admin = randomUUID();
-  await pool.query(`INSERT INTO users (id, email, password_hash, full_name, role, status) VALUES ($1,$2,'h','C','customer','active'),($3,$4,'h','A','admin','active')`,
+  await pool.query(`INSERT INTO users (id, email, password_hash, full_name, role, status, email_verified_at) VALUES ($1,$2,'h','C','customer','active',now()),($3,$4,'h','A','admin','active',now())`,
     [cust, `p14u-${randomUUID().slice(0,4)}-${suffix}@example.com`, admin, `p14a-${randomUUID().slice(0,4)}-${suffix}@example.com`]);
   const orderId = randomUUID(); const invoiceId = randomUUID();
   await pool.query(`INSERT INTO orders (id, user_id, currency, subtotal_amount, total_amount) VALUES ($1,$2,'USD',50,50)`, [orderId, cust]);

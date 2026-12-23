@@ -50,8 +50,8 @@ describe('email authentication API (G05)', () => {
     const userId = randomUUID();
     const passwordHash = await hashPassword('correct-horse-battery');
     await db.query(
-      `INSERT INTO users (id, email, password_hash, full_name, role, status, username)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
+      `INSERT INTO users (id, email, password_hash, full_name, role, status, username, email_verified_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, now())
        ON CONFLICT (lower(email)) DO UPDATE SET status = $6`,
       [userId, email, passwordHash, email.split('@')[0], role, status, email.split('@')[0]]
     );

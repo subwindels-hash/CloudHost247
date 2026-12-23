@@ -29,9 +29,26 @@ export class ForbiddenError extends HttpError {
   }
 }
 
+/**
+ * The caller is authenticated but has not verified their email address. A distinct code (rather than
+ * the generic FORBIDDEN) lets a client send the person to the verification page instead of telling
+ * them they lack permission. See src/lib/require-auth.ts, the only place that throws it.
+ */
+export class EmailVerificationRequiredError extends HttpError {
+  constructor(message = 'Verify your email address to access your account.') {
+    super(403, message, 'EMAIL_VERIFICATION_REQUIRED');
+  }
+}
+
 export class NotFoundError extends HttpError {
   constructor(message = 'Resource not found') {
     super(404, message, 'NOT_FOUND');
+  }
+}
+
+export class TooManyRequestsError extends HttpError {
+  constructor(message = 'Too many requests. Please wait and try again.') {
+    super(429, message, 'TOO_MANY_REQUESTS');
   }
 }
 

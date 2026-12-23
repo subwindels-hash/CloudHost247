@@ -27,7 +27,7 @@ async function main() {
   const userA = randomUUID();
   const userB = randomUUID();
   await pool.query(
-    `INSERT INTO users (id, email, password_hash, full_name, role, status) VALUES ($1,$2,'h','A','customer','active'),($3,$4,'h','B','customer','active')`,
+    `INSERT INTO users (id, email, password_hash, full_name, role, status, email_verified_at) VALUES ($1,$2,'h','A','customer','active',now()),($3,$4,'h','B','customer','active',now())`,
     [userA, `p11a-${userA.slice(0, 4)}@example.com`, userB, `p11b-${userB.slice(0, 4)}@example.com`]
   );
   const tokenA = signAuthToken(env, { sub: userA, email: 'a@example.com', role: 'customer' });

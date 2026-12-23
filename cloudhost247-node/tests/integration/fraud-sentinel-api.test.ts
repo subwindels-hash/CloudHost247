@@ -69,7 +69,7 @@ describe('Fraud Sentinel API (/api/admin/fraud-sentinel)', () => {
   async function createUser(email: string, role: 'customer' | 'staff' | 'admin' | 'super_admin' = 'customer'): Promise<TestUser> {
     const id = randomUUID();
     const hash = await hashPassword('password12345');
-    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role) VALUES ($1,$2,$3,$4,$5)`, [
+    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role, email_verified_at) VALUES ($1,$2,$3,$4,$5, now())`, [
       id,
       email,
       hash,
@@ -114,8 +114,8 @@ describe('Fraud Sentinel API (/api/admin/fraud-sentinel)', () => {
   /** Three declines then one approval: the card-testing shape, which raises exactly one alert. */
   async function seedSuspect(email = 'suspect@example.test') {
     const id = randomUUID();
-    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role, created_at, updated_at)
-                    VALUES ($1,$2,'hash',$3,'customer',$4::timestamptz,$4::timestamptz)`, [
+    await db.query(`INSERT INTO users (id, email, password_hash, full_name, role, created_at, updated_at, email_verified_at)
+                    VALUES ($1,$2,'hash',$3,'customer',$4::timestamptz,$4::timestamptz, now())`, [
       id,
       email,
       `User ${email}`,

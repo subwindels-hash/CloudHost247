@@ -17,7 +17,7 @@ it('publishes reviewed product translations without modifying source or exposing
   const admin = randomUUID();
   const customer = randomUUID();
   for (const [id, role] of [[admin, 'super_admin'], [customer, 'customer']] as const) {
-    await db.query('INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,$3,$4,$5)', [id, `${id}@example.test`, 'unused', 'Tester', role]);
+    await db.query('INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,$3,$4,$5, now())', [id, `${id}@example.test`, 'unused', 'Tester', role]);
   }
   const token = (id: string, role: string) => signAuthToken(env, { sub: id, role, email: `${id}@example.test` });
   const app = buildApp(env, { serveFrontend: false, pool: db });

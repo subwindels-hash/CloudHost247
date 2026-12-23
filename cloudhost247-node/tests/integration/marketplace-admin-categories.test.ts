@@ -44,7 +44,7 @@ describe('marketplace admin categories + manifests API', () => {
   async function createUser(email: string, role = 'customer') {
     const userId = randomUUID();
     await db.query(
-      `INSERT INTO users (id, email, password_hash, full_name, role) VALUES ($1, $2, $3, $4, $5)`,
+      `INSERT INTO users (id, email, password_hash, full_name, role, email_verified_at) VALUES ($1, $2, $3, $4, $5, now())`,
       [userId, email, await hashPassword('correct-horse-battery'), 'Test User', role]
     );
     return { userId, token: signAuthToken(env, { sub: userId, role, email }) };

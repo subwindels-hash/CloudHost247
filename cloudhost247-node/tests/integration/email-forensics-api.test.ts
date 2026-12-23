@@ -67,7 +67,7 @@ describe('Email Forensics API (/api/v1/email-forensics*)', () => {
     const id = randomUUID();
     const hash = await hashPassword('password123');
     await db.query(
-      `INSERT INTO users (id, email, password_hash, full_name, role) VALUES ($1, $2, $3, $4, $5)`,
+      `INSERT INTO users (id, email, password_hash, full_name, role, email_verified_at) VALUES ($1, $2, $3, $4, $5, now())`,
       [id, email, hash, 'Test User', role]
     );
     const token = signAuthToken(env, { sub: id, email, role });

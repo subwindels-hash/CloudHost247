@@ -2,18 +2,9 @@ import { FormEvent, useId, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import AuthFrame from '../components/AuthFrame';
 import { apiFetch } from '../lib/api';
-import { trackMarketing } from '../lib/marketing';
-import { setSession, type StoredUser } from '../lib/auth';
+import { clearSession } from '../lib/auth';
 import { usePageMeta } from '../lib/usePageMeta';
-import { authLink, safeReturnTo } from '../lib/return-to';
-
-interface AuthResponse {
-  marketingEvent?: { eventName: string; eventId: string; customData: Record<string, unknown> } | null;
-  user: StoredUser;
-  token: string;
-  emailVerification: { queued: boolean };
-  securityPin?: { set: boolean; nextRotationAt: string | null };
-}
+import { authLink, rememberAfterVerification, safeReturnTo } from '../lib/return-to';
 
 interface UsernameAvailability {
   available: boolean;
@@ -26,14 +17,14 @@ const MIN_PASSWORD_LENGTH = 10;
 
 const REGISTER_POINTS = [
   'One account for hosting, cloud, domains and support',
-  'Email verification is sent as soon as the account exists',
+  'We email you a link to confirm your address',
   'No card details are needed to create an account',
 ];
 
 const REGISTER_NOTES = [
   {
     title: 'What happens next',
-    body: 'You are signed in immediately and asked to verify the email address before ordering.',
+    body: 'We email you a verification link. Open it, then log in to reach your dashboard. Accounts that are not verified within five days are deleted.',
   },
   {
     title: 'Your username and Customer ID',
@@ -132,7 +123,7 @@ export default function RegisterPage() {
     }
     setSubmitting(true);
     try {
-      const res = await apiFetch<AuthResponse>('/api/auth/register', {
+      const res = await apiFetch<{ message: string }>('/api/auth/register', {
         method: 'POST',
         body: JSON.stringify({
           fullName: fullName.trim(),
@@ -141,16 +132,10 @@ export default function RegisterPage() {
           ...(username.trim() ? { username: username.trim() } : {}),
         }),
       });
-      setSession(res.token, res.user);
-      if (res.marketingEvent) trackMarketing(res.marketingEvent.eventName, res.marketingEvent.customData, res.marketingEvent.eventId);
-      setMessage({
-        kind: 'ok',
-        text: res.emailVerification.queued
-          ? `Account created for ${res.user.email}. A verification email request has been queued.`
-          : `Account created for ${res.user.email}.`,
-      });
-      // Keep task context when registration was started from a service; otherwise show verification.
-      navigate(returnTo ?? '/account');
+      // Nobody is signed in by registering, so do not leave this browser on somebody else's session.
+      clearSession();
+      rememberAfterVerification(returnTo);
+      navigate('/verify-email', { state: { from: returnTo, email: email.trim(), message: res.message } });
     } catch (err) {
       setMessage({ kind: 'error', text: err instanceof Error ? err.message : 'Registration failed' });
     } finally {
@@ -240,22 +225,21 @@ export default function RegisterPage() {
           </span>
           {usernameCheck && !usernameCheck.available && usernameCheck.suggestions.length > 0 && (
             <span className="ch247-field-hint">
-              Try{' '}
-              {usernameCheck.suggestions.map((suggestion, index) => (
+              Try:{' '}
+              {usernameCheck.suggestions.map((suggestion) => (
                 <button
                   key={suggestion}
                   type="button"
                   className="ch247-link-button"
+                  style={{ margin: '4px 6px 0 0' }}
                   onClick={() => {
                     setUsername(suggestion);
                     setUsernameCheck(null);
                   }}
                 >
-                  {index > 0 ? ', ' : ''}
                   {suggestion}
                 </button>
               ))}
-              .
             </span>
           )}
           {fieldErrors.username && (

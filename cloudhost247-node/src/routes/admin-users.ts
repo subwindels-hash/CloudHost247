@@ -7,6 +7,8 @@
  *   GET    /api/v1/admin/users/:id                      — detail
  *   PATCH  /api/v1/admin/users/:id                      — update (role/status: super_admin only)
  *   DELETE /api/v1/admin/users/:id                      — soft delete (history preserved)
+ *   PUT    /api/v1/admin/users/:id/deletion-hold        — super_admin: legal/security hold
+ *   DELETE /api/v1/admin/users/:id/deletion-hold        — super_admin: release it
  *   GET    /api/v1/admin/users/:id/security-number      — status metadata only, never the value
  *   POST   /api/v1/admin/users/:id/security-number/rotate
  *   POST   /api/v1/admin/users/:id/security-number/require-reinitialization
@@ -41,6 +43,7 @@ import {
   findUserById,
   listUsers,
   restoreUser,
+  setDeletionHold,
   softDeleteUser,
   updateProfileFields,
   updateUserRole,
@@ -54,6 +57,8 @@ import { signAuthToken } from '../lib/jwt';
 import { hashPassword } from '../lib/password';
 import { authenticate } from '../lib/require-auth';
 import { requireRole } from '../lib/require-role';
+import { issueAuthAction } from '../services/auth-recovery-service';
+import { ERASED_EMAIL_DOMAIN } from '../services/unverified-account-cleanup-service';
 import { createUserWithIdentity } from '../services/customer-identity-service';
 import {
   SETTING_KEYS,
@@ -122,6 +127,8 @@ const updateUserSchema = z
   })
   .strict()
   .refine((value) => Object.keys(value).length > 0, { message: 'At least one field must be provided' });
+
+const deletionHoldSchema = z.object({ reason: z.string().trim().min(3, 'reason is required').max(500) }).strict();
 
 const switchSchema = z.object({
   reason: z.string().min(1, 'reason is required').max(255),
@@ -241,6 +248,13 @@ export async function registerAdminUserRoutes(app: FastifyInstance, env: Env, ov
       metadata: { customerId: user.customer_id, username: user.username, role, email: user.email },
     });
 
+    // An administrator typing an address proves nothing about who owns it, so this account verifies
+    // like any other and is subject to the same deadline.
+    await issueAuthAction(pool, env, user, 'email_verification', {
+      ipAddress: request.ip,
+      userAgent: request.headers['user-agent'] ?? null,
+    });
+
     const created = (await findUserById(pool, user.id))!;
     reply.code(201);
     // Note what is absent: the generated Security Number. It is issued so the account has a
@@ -286,6 +300,10 @@ export async function registerAdminUserRoutes(app: FastifyInstance, env: Env, ov
     }
     if (status !== undefined) {
       if (existing.deleted_at) {
+        // The unverified-account cleanup erased who this was; there is nobody to give it back to.
+        if (existing.email.endsWith(`@${ERASED_EMAIL_DOMAIN}`)) {
+          throw new ConflictError('This account was erased because its email address was never verified. It cannot be restored; register a new account instead');
+        }
         await restoreUser(pool, id);
       }
       await updateUserStatus(pool, id, status);
@@ -331,6 +349,39 @@ export async function registerAdminUserRoutes(app: FastifyInstance, env: Env, ov
 
     reply.code(204);
     return null;
+  });
+
+  /**
+   * Legal/security hold. While it is set, the unverified-account cleanup never deletes the account.
+   * It grants no access: an unverified account on hold is still locked out.
+   */
+  app.put('/api/v1/admin/users/:id/deletion-hold', async (request) => {
+    const actor = await requireRole(request, env, pool, ACCOUNT_INTEGRITY_ROLES);
+    const { id } = parseOrThrow(idParamSchema, request.params);
+    const { reason } = parseOrThrow(deletionHoldSchema, request.body);
+    const user = await setDeletionHold(pool, id, { reason, setBy: actor.userId });
+    if (!user) throw new NotFoundError('User not found');
+    await auditRequest(pool, request, actor.userId, {
+      action: 'account_deletion_hold_set',
+      resourceType: 'user',
+      resourceId: id,
+      metadata: { customerId: user.customer_id, reason },
+    });
+    return { user: toAdminUserDetailDTO(user) };
+  });
+
+  app.delete('/api/v1/admin/users/:id/deletion-hold', async (request) => {
+    const actor = await requireRole(request, env, pool, ACCOUNT_INTEGRITY_ROLES);
+    const { id } = parseOrThrow(idParamSchema, request.params);
+    const user = await setDeletionHold(pool, id, null);
+    if (!user) throw new NotFoundError('User not found');
+    await auditRequest(pool, request, actor.userId, {
+      action: 'account_deletion_hold_released',
+      resourceType: 'user',
+      resourceId: id,
+      metadata: { customerId: user.customer_id },
+    });
+    return { user: toAdminUserDetailDTO(user) };
   });
 
   // --- Security Number oversight -----------------------------------------------------------------
@@ -437,6 +488,11 @@ export async function registerAdminUserRoutes(app: FastifyInstance, env: Env, ov
     if (!target) throw new NotFoundError('User not found');
     if (target.status !== 'active' || target.deleted_at) {
       throw new ValidationError('You can only switch into an active account');
+    }
+    // The session would authenticate as the customer, and an unverified customer is locked out. Say so
+    // here rather than handing over a token that every route refuses.
+    if (!target.email_verified_at) {
+      throw new ValidationError('This customer has not verified their email address, so their account cannot be opened yet');
     }
     // Impersonating another privileged account would be a privilege-escalation path (an admin
     // could act as a super_admin); support mode is for customer accounts only.

@@ -46,7 +46,7 @@ async function setup(): Promise<Fixture> {
   const make = async (email: string, role: string, username: string, fullName: string) => {
     const id = randomUUID();
     await db.query(
-      `INSERT INTO users (id, email, password_hash, full_name, role, username) VALUES ($1,$2,'unused',$3,$4,$5)`,
+      `INSERT INTO users (id, email, password_hash, full_name, role, username, email_verified_at) VALUES ($1,$2,'unused',$3,$4,$5, now())`,
       [id, email, fullName, role, username]
     );
     return { id, headers: { authorization: `Bearer ${signAuthToken(env, { sub: id, email, role })}` }, username };

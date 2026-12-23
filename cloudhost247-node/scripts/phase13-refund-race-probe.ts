@@ -9,7 +9,7 @@ async function main() {
   const uid = randomUUID();
   const adminId = randomUUID();
   await pool.query(
-    `INSERT INTO users (id, email, password_hash, full_name, role, status) VALUES ($1,$2,'h','C','customer','active'),($3,$4,'h','A','admin','active')`,
+    `INSERT INTO users (id, email, password_hash, full_name, role, status, email_verified_at) VALUES ($1,$2,'h','C','customer','active',now()),($3,$4,'h','A','admin','active',now())`,
     [uid, `p13a-${suffix}@example.com`, adminId, `p13adm-${suffix}@example.com`]
   );
   const orderId = randomUUID();

@@ -179,8 +179,8 @@ describe('MRZ tool — execution, navigation and privacy through the real API', 
     client = new PgliteClient(db);
     await migrateUp(client, { allowProduction: true });
     await client.exec(`
-      INSERT INTO users (id, email, password_hash, full_name, role, status)
-      VALUES ('${customerId}', 'mrz-customer@example.com', 'hash', 'MRZ Customer', 'customer', 'active');
+      INSERT INTO users (id, email, password_hash, full_name, role, status, email_verified_at)
+      VALUES ('${customerId}', 'mrz-customer@example.com', 'hash', 'MRZ Customer', 'customer', 'active', now());
     `);
     customerToken = signAuthToken(env, {
       sub: customerId,

@@ -12,6 +12,7 @@ export interface StoredUser {
   email: string;
   fullName: string;
   role: string;
+  /** Display and routing only; the API checks the database. Absent in sessions stored by older builds. */
   emailVerified?: boolean;
 }
 
@@ -48,6 +49,16 @@ export function clearSession(): void {
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(USER_KEY);
   window.dispatchEvent(new Event(AUTH_EVENT));
+}
+
+/**
+ * Records that the API refused this session with EMAIL_VERIFICATION_REQUIRED, so RequireAuth moves to
+ * the verification page. The session itself stays: it is what lets the person resend the link.
+ */
+export function markEmailUnverified(): void {
+  const token = getToken();
+  const user = getStoredUser();
+  if (token && user && user.emailVerified !== false) setSession(token, { ...user, emailVerified: false });
 }
 
 /** Subscribes to auth state changes made in this tab (custom event) or another tab (storage event). */

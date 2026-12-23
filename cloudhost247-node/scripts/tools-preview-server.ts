@@ -59,7 +59,7 @@ async function main(): Promise<void> {
 
   for (const account of accounts) {
     await client.query(
-      `INSERT INTO users (id, email, password_hash, full_name, role, status) VALUES ($1,$2,$3,$4,$5,'active')`,
+      `INSERT INTO users (id, email, password_hash, full_name, role, status, email_verified_at) VALUES ($1,$2,$3,$4,$5,'active',now())`,
       [randomUUID(), account.email, await hashPassword(account.password), account.name, account.role]
     );
   }

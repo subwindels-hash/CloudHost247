@@ -61,7 +61,7 @@ async function main() {
   const mkUser = async (email: string, role: string, name: string, country: string | null = null) => {
     const id = randomUUID();
     await db.query(
-      `INSERT INTO users (id, email, password_hash, full_name, role, country) VALUES ($1,$2,$3,$4,$5,$6)`,
+      `INSERT INTO users (id, email, password_hash, full_name, role, country, email_verified_at) VALUES ($1,$2,$3,$4,$5,$6,now())`,
       [id, email, hash, name, role, country]
     );
     return id;

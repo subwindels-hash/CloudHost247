@@ -19,7 +19,7 @@ describe('approval execution safety', () => {
 
   async function user(role: string) {
     const id = randomUUID();
-    await db.query(`INSERT INTO users (id,email,password_hash,full_name,role) VALUES ($1,$2,'test-hash','Test User',$3)`, [id, `${id}@example.test`, role]);
+    await db.query(`INSERT INTO users (id,email,password_hash,full_name,role,email_verified_at) VALUES ($1,$2,'test-hash','Test User',$3, now())`, [id, `${id}@example.test`, role]);
     return id;
   }
   beforeAll(async () => {
